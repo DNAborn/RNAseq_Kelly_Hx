@@ -5,14 +5,10 @@ Manuscript figures: HIF1A / HIF2A regulated genes
   - [Interaction: Kelly vs SK-N-AS /
     SH-SY5Y](#interaction-kelly-vs-sk-n-as--sh-sy5y)
   - [Candidate score](#candidate-score)
-- [Figure 0: How the three data sets
-  meet](#figure-0-how-the-three-data-sets-meet)
+- [Figure 0: How the data sets meet](#figure-0-how-the-data-sets-meet)
 - [Figure 1: Hypoxia response in Kelly vs SK-N-AS /
   SH-SY5Y](#figure-1-hypoxia-response-in-kelly-vs-sk-n-as--sh-sy5y)
 - [Figure 2: Protective or harmful?](#figure-2-protective-or-harmful)
-  - [Variant 1: four groups](#variant-1-four-groups)
-  - [Variant 2: HIF1A+HIF2A as its own
-    group](#variant-2-hif1ahif2a-as-its-own-group)
 - [Figure 3: UMAP](#figure-3-umap)
 - [Figure 4: Gene clusters](#figure-4-gene-clusters)
 - [Figure 5: The clinical reading](#figure-5-the-clinical-reading)
@@ -61,6 +57,26 @@ hazard ratio, literature counts, responses in SK-N-AS and SH-SY5Y -
 comes from the master table, the per-sample expression from the VST
 cache built in the Dive.
 
+**CUT&RUN filter.** The lists are further restricted to genes with a
+HIF1B (ARNT) CUT&RUN peak within 100 kb, i.e. likely direct targets. The
+filtered files carry only gene names and Ensembl IDs, so the numbers
+(log2FC, interaction term, baseMean) still come from the full lists;
+every gene of the filtered files is on the matching full list. The files
+map as follows (the two overlap files, `HIF1A_HIF2A_unique_genes` and
+`HIF1A_down_HIF2A_GroupIII_shared`, are the intersections of the up- and
+of the down-lists and are not needed - genes on two lists are found
+below):
+
+| Group | Full list | CUT&RUN-filtered |
+|----|----|----|
+| HIF1A up | `HIF1a_regulated_DEGs_new_alternative` | `HIF1A_unique_genes_100kb_alternative` |
+| HIF1A down | `HIF1a_downregulated_DEGs_positive_interaction_alternative` | `HIF1A_down_unique_genes_100kb_alternative` |
+| HIF2A up | `HIF2a_regulated_DEGs_alternative` | `HIF2A_unique_genes_100kb_alternative` |
+| HIF2A down | `HIF2a_GroupIII_positive_interaction_WT_down` | `HIF2A_GroupIII_unique_genes_100kb_alternative` |
+
+`use_cutrun` switches the filter; `FALSE` gives the full lists (state of
+commit `d608ac3`).
+
 <details>
 
 <summary>
@@ -87,6 +103,11 @@ list_files <- c(`HIF1A up`   = "HIF1a_regulated_DEGs_new_alternative.xlsx",
                 `HIF1A down` = "HIF1a_downregulated_DEGs_positive_interaction_alternative.xlsx",
                 `HIF2A up`   = "HIF2a_regulated_DEGs_alternative.xlsx",
                 `HIF2A down` = "HIF2a_GroupIII_positive_interaction_WT_down.xlsx")
+use_cutrun <- TRUE
+cutrun_files <- c(`HIF1A up`   = "HIF1A_unique_genes_100kb_alternative.xlsx",
+                  `HIF1A down` = "HIF1A_down_unique_genes_100kb_alternative.xlsx",
+                  `HIF2A up`   = "HIF2A_unique_genes_100kb_alternative.xlsx",
+                  `HIF2A down` = "HIF2A_GroupIII_unique_genes_100kb_alternative.xlsx")
 
 lists <- purrr::imap_dfr(list_files, function(f, grp) {
   d <- readxl::read_xlsx(file.path(in_dir, "gene_lists", f))
@@ -97,29 +118,41 @@ lists <- purrr::imap_dfr(list_files, function(f, grp) {
 }) %>%
   dplyr::mutate(hif = sub(" .*", "", list), dir = sub(".* ", "", list),
                 list = factor(list, levels = names(list_files)))
+n_full <- table(lists$list)
+lists_full <- lists        # before the CUT&RUN filter, for Figure 0
+
+if (use_cutrun) {
+  cutrun <- purrr::imap_dfr(cutrun_files, function(f, grp)
+    tibble(list = grp, Ensembl = readxl::read_xlsx(file.path(in_dir, "gene_lists", f))$ensembl_gene_id))
+  # every filtered gene must be on its full list, or the numbers would be missing
+  stopifnot(nrow(dplyr::anti_join(cutrun, lists %>% dplyr::mutate(list = as.character(list)),
+                                  by = c("list", "Ensembl"))) == 0)
+  lists <- lists %>% dplyr::semi_join(cutrun %>% dplyr::mutate(list = factor(list, levels = names(list_files))),
+                                      by = c("list", "Ensembl"))
+}
 
 tab(lists %>% dplyr::count(list, name = "genes") %>%
+      dplyr::mutate(`full list` = as.integer(n_full[as.character(list)])) %>%
       dplyr::mutate(`log2FC range` = sapply(split(lists$log2FC, lists$list), function(x)
                       sprintf("%.1f to %.1f", min(x), max(x)))),
-    "The four gene lists")
+    paste0("The four gene lists", if (use_cutrun) " (CUT&RUN-filtered)"))
 ```
 
 </details>
 
-**The four gene lists**
+**The four gene lists (CUT&RUN-filtered)**
 
-| list       | genes | log2FC range |
-|:-----------|------:|:-------------|
-| HIF1A up   |   378 | 1.0 to 12.1  |
-| HIF1A down |    75 | -4.4 to -1.0 |
-| HIF2A up   |  1354 | 1.0 to 13.1  |
-| HIF2A down |   515 | -6.1 to -1.0 |
+| list       | genes | full list | log2FC range |
+|:-----------|------:|----------:|:-------------|
+| HIF1A up   |   142 |       378 | 1.0 to 12.1  |
+| HIF1A down |    12 |        75 | -4.0 to -1.1 |
+| HIF2A up   |   516 |      1354 | 1.0 to 13.1  |
+| HIF2A down |   126 |       515 | -5.0 to -1.0 |
 
-60 genes are on two lists: 47 on both up-lists and 13 on both
-down-lists, never on an up- and a down-list. Below, every gene appears
-once, as `HIF1A`, `HIF2A` or `HIF1A+HIF2A`; whether the latter becomes
-its own group in the manuscript is still open (Figure 2 shows both
-versions).
+24 genes are on two lists: 23 on both up-lists and 1 on both down-lists,
+never on an up- and a down-list. Below, every gene appears once, as
+`HIF1A`, `HIF2A` or `HIF1A+HIF2A`; Figure 2 instead counts the
+`HIF1A+HIF2A` genes on both of their lists.
 
 <details>
 
@@ -160,13 +193,13 @@ tab(as.data.frame.matrix(table(genes$hif, genes$dir)) %>% tibble::rownames_to_co
 
 </details>
 
-**Genes per HIF and direction (2262 unique genes)**
+**Genes per HIF and direction (772 unique genes)**
 
-| HIF         |   up | down |
-|:------------|-----:|-----:|
-| HIF1A       |  331 |   62 |
-| HIF1A+HIF2A |   47 |   13 |
-| HIF2A       | 1307 |  502 |
+| HIF         |  up | down |
+|:------------|----:|-----:|
+| HIF1A       | 119 |   11 |
+| HIF1A+HIF2A |  23 |    1 |
+| HIF2A       | 493 |  125 |
 
 ## Interaction: Kelly vs SK-N-AS / SH-SY5Y
 
@@ -296,21 +329,21 @@ tab(dplyr::bind_rows(genes %>% dplyr::select(int_group, dir),
 **Interaction groups by direction (shared, Kelly-specific, not testable,
 other: list genes; SK/SH-specific: all genes)**
 
-| int_group      |   up | down |
-|:---------------|-----:|-----:|
-| shared         | 1084 |  378 |
-| Kelly-specific |  524 |  178 |
-| SK/SH-specific |  256 |  107 |
-| not testable   |   65 |   13 |
-| other          |   12 |    8 |
+| int_group      |  up | down |
+|:---------------|----:|-----:|
+| shared         | 381 |   86 |
+| Kelly-specific | 245 |   49 |
+| SK/SH-specific | 257 |  107 |
+| not testable   |   6 |    0 |
+| other          |   3 |    2 |
 
 ## Candidate score
 
 One score ranks the genes wherever a selection is needed: the genes for
 the heatmap, the named genes, and the candidate list at the end. It is a
 weighted mean of four percentile ranks (0 = lowest, 1 = highest among
-the 2262 genes), so the four ingredients are on the same scale
-regardless of their units:
+the 772 genes), so the four ingredients are on the same scale regardless
+of their units:
 
 | Ingredient | Column | Reading |
 |----|----|----|
@@ -321,7 +354,7 @@ regardless of their units:
 
 `pubmed_total` counts curated gene-to-paper links in NCBI gene2pubmed,
 not mentions (see the Dive), so 50 already marks a well-studied gene.
-For the 347 genes without a literature record the score is the weighted
+For the 0 genes without a literature record the score is the weighted
 mean of the three remaining ingredients - unknown is not scored as zero.
 Response and KO effect are correlated (both measure how strongly the
 gene reacts), so they share one third of the weight (1/6 each);
@@ -371,10 +404,10 @@ percentile ranks)**
 
 |            | log2FC |    KO | baseMean | popularity |
 |:-----------|-------:|------:|---------:|-----------:|
-| log2FC     |   1.00 |  0.59 |    -0.14 |      -0.01 |
-| KO         |   0.59 |  1.00 |    -0.29 |      -0.03 |
-| baseMean   |  -0.14 | -0.29 |     1.00 |       0.47 |
-| popularity |  -0.01 | -0.03 |     0.47 |       1.00 |
+| log2FC     |   1.00 |  0.61 |    -0.22 |      -0.05 |
+| KO         |   0.61 |  1.00 |    -0.30 |      -0.03 |
+| baseMean   |  -0.22 | -0.30 |     1.00 |       0.42 |
+| popularity |  -0.05 | -0.03 |     0.42 |       1.00 |
 
 <details>
 
@@ -395,33 +428,40 @@ tab(genes %>% dplyr::filter(!is.na(label)) %>% dplyr::slice_max(score, n = 8) %>
 
 **Highest-scoring genes overall**
 
-| gene   | group          | log2FC | KO int. | baseMean | pubmed_total | score |
-|:-------|:---------------|-------:|--------:|---------:|-------------:|------:|
-| EPO    | HIF2A up       |   12.5 |    -6.2 |     4152 |         1202 |  0.97 |
-| CA9    | HIF1A up       |   10.9 |    -6.8 |     2877 |         1333 |  0.96 |
-| PFKFB3 | HIF1A up       |    5.8 |    -5.3 |     7128 |          390 |  0.95 |
-| AQP1   | HIF2A up       |    7.7 |    -2.8 |    12405 |          378 |  0.93 |
-| CDKN1C | HIF1A+HIF2A up |    7.9 |    -4.4 |     1967 |          581 |  0.93 |
-| RET    | HIF2A down     |   -4.9 |     2.7 |     4530 |         2445 |  0.92 |
-| ACKR3  | HIF2A up       |    9.1 |    -8.3 |      980 |          545 |  0.92 |
-| BNIP3  | HIF1A up       |    3.2 |    -3.5 |    19638 |          558 |  0.92 |
+| gene   | group    | log2FC | KO int. | baseMean | pubmed_total | score |
+|:-------|:---------|-------:|--------:|---------:|-------------:|------:|
+| EPO    | HIF2A up |   12.5 |    -6.2 |     4152 |         1202 |  0.96 |
+| CA9    | HIF1A up |   10.9 |    -6.8 |     2877 |         1333 |  0.94 |
+| PFKFB3 | HIF1A up |    5.8 |    -5.3 |     7128 |          390 |  0.93 |
+| AQP1   | HIF2A up |    7.7 |    -2.8 |    12405 |          378 |  0.92 |
+| BCHE   | HIF2A up |    4.4 |    -4.5 |     2485 |          316 |  0.87 |
+| NOD1   | HIF2A up |    3.5 |    -3.7 |     3248 |          515 |  0.87 |
+| GPER1  | HIF2A up |    5.6 |    -2.7 |     2112 |          711 |  0.87 |
+| FLT1   | HIF2A up |   12.0 |    -8.1 |      275 |         2122 |  0.86 |
 
-# Figure 0: How the three data sets meet
+# Figure 0: How the data sets meet
 
 One figure for the whole study: every HIF-regulated gene runs from left
 to right through what each data set says about it. The ribbons are
-coloured by HIF target, so a group can be followed across all four axes.
-The coloured bar on top names the data set behind each axis:
+coloured by HIF target, so a group can be followed across the axes. The
+coloured bar on top names the data set behind each axis:
 
 | Data set | Samples | What it contributes |
 |----|----|----|
 | Kelly RNA-seq, WT and KOs | Kelly WT 31, HIF1A KO 19, HIF2A KO 16, ARNT KO 14 | which HIF drives the gene (interaction term in the KO), and the direction of the hypoxic response |
+| CUT&RUN HIF1B (ARNT), Kelly |  | whether HIF1B binds within 100 kb of the gene, i.e. a likely direct target |
 | SK-N-AS and SH-SY5Y | 12 | whether the response is Kelly-specific or shared with the MYCN-non-amplified lines (interaction term across lines) |
 | Primary tumour microarray | high-risk neuroblastoma cohort | hazard ratio: does high expression go with better or worse survival |
 
-Shown are all 2262 genes of the four lists, each once. `not classified`
-collects `not testable` and `other` (section *Interaction*);
-`no survival data` are the genes missing from the microarray cohort.
+The first two axes show all 2262 genes of the four full lists, each
+once. The CUT&RUN axis splits them; only the genes with a peak are
+followed further - they are the gene set of all other figures. HIF
+target is taken from the full lists, so a gene on both full lists counts
+as `HIF1A+HIF2A` here even if only one list keeps it after the filter.
+`not classified` collects `not testable` and `other` (section
+*Interaction*); `no data` on the survival axis are the genes missing
+from the microarray cohort. Protective genes are marked green, harmful
+ones red.
 
 <details>
 
@@ -431,52 +471,88 @@ Code
 </summary>
 
 ``` r
-ov <- genes %>%
-  dplyr::mutate(
-    int4 = factor(ifelse(int_group %in% c("Kelly-specific", "shared"),
-                         as.character(int_group), "not classified"),
-                  levels = c("Kelly-specific", "shared", "not classified")),
-    prog = factor(dplyr::case_when(is.na(HR)                 ~ "no survival data",
-                                   HR_risk == "protective"   ~ "protective",
-                                   HR_risk == "adverse"      ~ "harmful",
-                                   TRUE                      ~ "ns"),
-                  levels = c("protective", "ns", "harmful", "no survival data"))) %>%
-  dplyr::count(hif, dir, int4, prog)
+ov_genes <- lists_full %>%
+  dplyr::group_by(Ensembl) %>%
+  dplyr::summarise(hif = ifelse(dplyr::n() > 1, "HIF1A+HIF2A", hif[1]), dir = dir[1], .groups = "drop") %>%
+  dplyr::mutate(hif = factor(hif, levels = hif_levels),
+                dir = factor(dir, levels = c("up", "down")),
+                # "no peak" first, so it stacks on top and the kept genes continue at the bottom
+                cr  = factor(ifelse(Ensembl %in% genes$Ensembl, "HIF1B peak", "no peak"),
+                             levels = c("no peak", "HIF1B peak"))) %>%
+  dplyr::left_join(genes %>% dplyr::transmute(
+    Ensembl,
+    int4 = factor(ifelse(int_group %in% c("Kelly-specific", "shared"), as.character(int_group),
+                         "not classified"), levels = c("Kelly-specific", "shared", "not classified")),
+    prog = factor(dplyr::case_when(is.na(HR)               ~ "no data",
+                                   HR_risk == "protective" ~ "protective",
+                                   HR_risk == "adverse"    ~ "harmful",
+                                   TRUE                    ~ "ns"),
+                  levels = c("protective", "ns", "harmful", "no data"))), by = "Ensembl")
+
+ov_axes <- c(dir = "hypoxic response", hif = "HIF target", cr = "CUT&RUN",
+             int4 = "cell line context", prog = "survival")
+if (!use_cutrun) ov_axes <- ov_axes[names(ov_axes) != "cr"]
+ov <- ov_genes %>% dplyr::count(dplyr::across(dplyr::all_of(names(ov_axes)))) %>%
+  dplyr::mutate(id = dplyr::row_number())
+# Long ("lodes") form: one row per gene group and axis. Genes without a peak
+# get no lodes after the CUT&RUN axis, so their ribbons end there.
+cr_pos <- match("cr", names(ov_axes))
+ov_lodes <- ggalluvial::to_lodes_form(ov, axes = names(ov_axes), key = "axis",
+                                      value = "stratum", id = "id") %>%
+  dplyr::left_join(ov %>% dplyr::select(id, hif_fill = hif, cr_all = dplyr::any_of("cr")), by = "id") %>%
+  dplyr::mutate(pos = as.integer(axis),
+                # survival strata coloured: protective green, harmful red
+                s_fill = dplyr::case_when(stratum == "protective" ~ "s_protective",
+                                          stratum == "harmful"    ~ "s_harmful",
+                                          TRUE                    ~ "s_other")) %>%
+  dplyr::filter(is.na(cr_pos) | !(cr_all %in% "no peak" & pos > cr_pos))
 
 n_tot <- sum(ov$n)
-# Data set bar on top: axes 1-2 are the Kelly RNA-seq, axis 3 the baseline
-# lines, axis 4 the tumour cohort.
-ds <- tibble(xmin = c(0.6, 2.6, 3.6), xmax = c(2.4, 3.4, 4.4),
-             lab = c("Kelly RNA-seq (WT + HIF1A / HIF2A / ARNT KO)",
-                     "SK-N-AS / SH-SY5Y", "Primary tumour microarray"),
-             fill = c("#B57BB5", "#5F7A8F", "#C03A3E"))
+n_out <- if (use_cutrun) sum(ov$n[ov$cr == "no peak"]) else 0
+# Data set bar on top, one block per data set
+ds <- if (use_cutrun) {
+  tibble(xmin = c(0.6, 2.6, 3.6, 4.6), xmax = c(2.4, 3.4, 4.4, 5.4),
+         lab = c("Kelly RNA-seq (WT + HIF1A / HIF2A / ARNT KO)", "CUT&RUN HIF1B",
+                 "SK-N-AS / SH-SY5Y", "Tumour microarray"),
+         fill = c("#B57BB5", "#6A51A3", "#5F7A8F", "#C03A3E"))
+} else {
+  tibble(xmin = c(0.6, 2.6, 3.6), xmax = c(2.4, 3.4, 4.4),
+         lab = c("Kelly RNA-seq (WT + HIF1A / HIF2A / ARNT KO)", "SK-N-AS / SH-SY5Y",
+                 "Primary tumour microarray"),
+         fill = c("#B57BB5", "#5F7A8F", "#C03A3E"))
+}
 
-ggplot(ov, aes(y = n, axis1 = hif, axis2 = dir, axis3 = int4, axis4 = prog)) +
+ggplot(ov_lodes, aes(x = pos, stratum = stratum, alluvium = id, y = n)) +
   # geom_flow (not geom_alluvium): ribbons are merged at every axis, so the
   # picture stays readable; the colour still carries the HIF target across.
-  ggalluvial::geom_flow(aes(fill = hif), width = 0.3, alpha = 0.55,
+  ggalluvial::geom_flow(aes(fill = hif_fill), width = 0.3, alpha = 0.55,
                         curve_type = "sigmoid", aes.bind = "flows", decreasing = NA) +
-  ggalluvial::geom_stratum(width = 0.3, fill = "grey97", colour = "grey45",
+  ggalluvial::geom_stratum(aes(fill = s_fill), width = 0.3, colour = "grey45",
                            linewidth = 0.3, decreasing = NA) +
-  # thin strata get a one-line label, so it does not spill out of the box
-  geom_text(stat = ggalluvial::StatStratum, decreasing = NA, size = 3.1, lineheight = 0.95,
-            aes(label = ifelse(after_stat(count) / n_tot > 0.07,
-                               paste0(after_stat(stratum), "\n", after_stat(count)),
-                               paste0(after_stat(stratum), "  ", after_stat(count))))) +
+  # name and count on two lines, so the label stays inside the box
+  geom_text(stat = ggalluvial::StatStratum, decreasing = NA, size = 3.1, lineheight = 0.85,
+            aes(label = paste0(after_stat(stratum), "\n", after_stat(count)),
+                fontface = ifelse(after_stat(stratum) %in% c("protective", "harmful"), "bold", "plain"))) +
+  { if (use_cutrun) annotate("text", x = cr_pos + 0.3, y = n_tot - n_out / 2, hjust = 0, size = 3.6,
+                             colour = "grey35", fontface = "italic",
+                             label = paste0(n_out, " genes without a HIF1B peak\nwithin 100 kb ",
+                                            "are not followed further")) } +
   geom_rect(data = ds, inherit.aes = FALSE,
             aes(xmin = xmin, xmax = xmax, ymin = n_tot * 1.05, ymax = n_tot * 1.13, fill = lab),
             show.legend = FALSE) +
   geom_text(data = ds, inherit.aes = FALSE, aes(x = (xmin + xmax) / 2, y = n_tot * 1.09, label = lab),
-            colour = "white", fontface = "bold", size = 3.2) +
-  scale_fill_manual(values = c(hif_cols, setNames(ds$fill, ds$lab)),
+            colour = "white", fontface = "bold", size = 3.1) +
+  scale_fill_manual(values = c(hif_cols, setNames(ds$fill, ds$lab),
+                               s_protective = "#A8D5B5", s_harmful = "#F0A9A9", s_other = "grey97"),
                     breaks = names(hif_cols), name = "HIF target") +
-  scale_x_continuous(breaks = 1:4, expand = expansion(mult = 0.06),
-                     labels = c("HIF target", "hypoxic response", "cell line context", "survival")) +
+  scale_x_continuous(breaks = seq_along(ov_axes), labels = unname(ov_axes),
+                     expand = expansion(mult = 0.05)) +
   scale_y_continuous(expand = expansion(mult = c(0.01, 0.02))) +
   coord_cartesian(clip = "off") +
-  labs(title = "Every HIF-regulated gene through the three data sets",
-       subtitle = paste0(n_tot, " genes from the four HIF lists; ribbon width = number of genes, ",
-                         "colour = HIF target"),
+  labs(title = "Every HIF-regulated gene through the data sets",
+       subtitle = paste0(n_tot, " genes from the four HIF lists",
+                         if (use_cutrun) paste0(", ", n_tot - n_out, " of them with a HIF1B CUT&RUN peak"),
+                         "; ribbon width = number of genes, colour = HIF target"),
        x = NULL, y = NULL) +
   theme_minimal(base_size = 12) +
   theme(panel.grid = element_blank(), axis.text.y = element_blank(),
@@ -488,7 +564,7 @@ ggplot(ov, aes(y = n, axis1 = hif, axis2 = dir, axis3 = int4, axis4 = prog)) +
 
 </details>
 
-**Figure 0. The three data sets, gene by gene**
+**Figure 0. The data sets, gene by gene**
 
 ![](Manuscript_Figures_files/figure-gfm/fig0-1.png)<!-- -->
 
@@ -497,9 +573,9 @@ survival data)**
 
 | int4           | genes | % protective | % ns | % harmful |
 |:---------------|------:|-------------:|-----:|----------:|
-| Kelly-specific |   553 |           17 |   68 |        15 |
-| not classified |    31 |            3 |   81 |        16 |
-| shared         |   993 |           14 |   65 |        21 |
+| Kelly-specific |   247 |           18 |   68 |        14 |
+| not classified |     9 |            0 |   89 |        11 |
+| shared         |   391 |           17 |   64 |        19 |
 
 # Figure 1: Hypoxia response in Kelly vs SK-N-AS / SH-SY5Y
 
@@ -508,8 +584,11 @@ log2 Hx vs Nx (Hx samples only, every line centered on its own
 normoxia), rows grouped by the interaction groups (section
 *Interaction*), top to bottom: **Kelly-specific**, **shared** (Kelly
 stronger included) and **SK/SH-specific**; `not testable` and `other`
-are left out. No HR strip, no primary tumours. Two variants, grouped by
-the cutoff groups and by HIF list, are in the appendix.
+are left out. No HR strip, no primary tumours. The SK/SH-specific genes
+are searched in the whole transcriptome; the CUT&RUN filter applies to
+the list genes only, as there is no HIF1B CUT&RUN for SK-N-AS and
+SH-SY5Y. Two variants, grouped by the cutoff groups and by HIF list, are
+in the appendix.
 
 **Row order.** Within each group the rows are split into *clusters* by
 direction (induced on top, repressed below, separated by a small gap),
@@ -534,12 +613,14 @@ SH-SY5Y and of the Kelly lines come from two DESeq2 data sets, each
 normalized on its own (median of ratios); the levels are comparable in
 order of magnitude, not exactly.
 
-**Gene set.** At most 1000 rows, taken from every group (and HIF list
-and direction) in proportion to its size: list genes by candidate score,
-SK/SH-specific genes by the line score (percentile ranks of \|log2FC\|
-and baseMean in the responding line and of the popularity, 1/3 each; no
-KO term - there are no SK-N-AS / SH-SY5Y KOs). Their HIF strip is grey:
-they are on no list.
+**Gene set.** At most 1000 rows. With the CUT&RUN-filtered lists every
+list gene is shown and the remaining rows are filled with the best
+SK/SH-specific genes. With the full lists every group (and HIF list and
+direction) is cut to its share of the 1000: list genes by candidate
+score, SK/SH-specific genes by the line score (percentile ranks of
+\|log2FC\| and baseMean in the responding line and of the popularity,
+1/3 each; no KO term - there are no SK-N-AS / SH-SY5Y KOs). Their HIF
+strip is grey: they are on no list.
 
 **Named genes.** 50 genes are named, chosen as *typical* for their
 group: allocated across the groups by the square root of their size
@@ -918,7 +999,10 @@ Code
 </summary>
 
 ``` r
-int_hm_levels <- c("Kelly-specific", "shared", "SK/SH-specific")
+# SK/SH-specific genes come from the whole transcriptome (no CUT&RUN there);
+# set FALSE to show the list genes only.
+hm_with_sksh  <- TRUE
+int_hm_levels <- c("Kelly-specific", "shared", if (hm_with_sksh) "SK/SH-specific")
 int_cols <- c(shared = "#969696", `Kelly-specific` = unname(line_cols["Kelly"]),
               `SK/SH-specific` = "#5F7A8F")
 
@@ -928,15 +1012,23 @@ int_all <- dplyr::bind_rows(
   genes %>% dplyr::filter(int_group %in% int_hm_levels) %>%
     dplyr::transmute(Ensembl, label, dir, score, int_group = as.character(int_group),
                      hif_lab = as.character(hif)),
-  sksh_spec %>% dplyr::transmute(Ensembl, label, dir, score, int_group = "SK/SH-specific",
-                                 hif_lab = "no HIF list")) %>%
+  if (hm_with_sksh) sksh_spec %>% dplyr::transmute(Ensembl, label, dir, score, int_group = "SK/SH-specific",
+                                                   hif_lab = "no HIF list")) %>%
   dplyr::filter(Ensembl %in% rownames(hm$mat))
 
 n_int <- min(1000, nrow(int_all))
-int_set <- int_all %>%
+# CUT&RUN lists: every list gene, then the best SK/SH-specific genes up to
+# n_int rows (split over up / down in proportion). Full lists: every group
+# (HIF list, direction) cut down to its share of n_int.
+take_share <- function(d, n) d %>%
   dplyr::group_by(int_group, hif_lab, dir) %>%
-  dplyr::filter(rank(-score, ties.method = "first") <= round(dplyr::n() * n_int / nrow(int_all))) %>%
-  dplyr::ungroup() %>%
+  dplyr::filter(rank(-score, ties.method = "first") <= round(dplyr::n() * n / nrow(d))) %>%
+  dplyr::ungroup()
+int_set <- if (use_cutrun) {
+  is_ss <- int_all$int_group == "SK/SH-specific"
+  dplyr::bind_rows(int_all[!is_ss, ], take_share(int_all[is_ss, ], max(0, n_int - sum(!is_ss))))
+} else take_share(int_all, n_int)
+int_set <- int_set %>%
   # pick_typical() and the examples work on `pattern`
   dplyr::mutate(pattern = factor(int_group, levels = int_hm_levels))
 
@@ -956,13 +1048,13 @@ tab(int_set %>% dplyr::count(pattern, dir) %>%
 
 </details>
 
-**Heatmap genes (1001) by interaction group and direction**
+**Heatmap genes (1000) by interaction group and direction**
 
 | pattern        |  up | down | available | named |
 |:---------------|----:|-----:|----------:|------:|
-| Kelly-specific | 208 |   71 |       702 |    16 |
-| shared         | 429 |  150 |      1462 |    23 |
-| SK/SH-specific | 101 |   42 |       363 |    11 |
+| Kelly-specific | 245 |   49 |       294 |    16 |
+| shared         | 381 |   86 |       467 |    20 |
+| SK/SH-specific | 169 |   70 |       364 |    14 |
 
 <details>
 
@@ -979,13 +1071,13 @@ hx_heatmap(int_set$Ensembl, split_int, int_hm_levels, int_cols, int_top50,
 
 </details>
 
-**Figure 1. Kelly-specific, shared and SK/SH-specific hypoxia response**
+**Figure 1. Hypoxic response in Kelly vs SK-N-AS / SH-SY5Y**
 
 ![](Manuscript_Figures_files/figure-gfm/fig1_int-1.png)<!-- -->
 
 # Figure 2: Protective or harmful?
 
-All 1577 genes with survival data (hazard ratio from the high-risk
+All 647 genes with survival data (hazard ratio from the high-risk
 microarray cohort). `harmful` is what the master table calls `adverse`:
 HR \> 1.5 with p \< 0.05; `protective` HR \< 1/1.5 with p \< 0.05. Three
 panels per variant:
@@ -1007,10 +1099,11 @@ panels per variant:
   unexpressed genes are rarely prognostic. The line is no significance
   threshold: a bar beyond it can still be chance in a small group. A
   star marks a share that differs from the background (binomial test per
-  side, p \< 0.01; with several hundred genes per group almost every
-  deviation passes p \< 0.05), in both directions: beyond the line
-  enriched, short of it depleted. The table also gives the Fisher test
-  of harmful vs protective against the background (`p_vs_bg`).
+  side, p \< 0.01; with a hundred and more genes per group almost every
+  deviation passes p \< 0.05 - HIF1A down is the exception, with only a
+  handful of genes), in both directions: beyond the line enriched, short
+  of it depleted. The table also gives the Fisher test of harmful vs
+  protective against the background (`p_vs_bg`).
 
 <details>
 
@@ -1042,12 +1135,13 @@ tab(dplyr::bind_rows(bg_row(bg, "baseMean Kelly >= 10 or on a list (used)"),
 
 | background                                | genes | protective | harmful |
 |:------------------------------------------|------:|:-----------|:--------|
-| baseMean Kelly \>= 10 or on a list (used) | 15591 | 25.0%      | 29.7%   |
+| baseMean Kelly \>= 10 or on a list (used) | 15435 | 25.1%      | 29.8%   |
 | tested in Kelly (padj not NA)             | 23127 | 19.5%      | 25.2%   |
 | all array genes                           | 25398 | 18.2%      | 23.9%   |
 
-Two variants: (1) four groups, genes on two lists counted in both, (2)
-`HIF1A+HIF2A` as its own group. How HIF, risk and responding lines go
+Four groups, one per HIF list; genes on two lists count in both. A
+variant with `HIF1A+HIF2A` as a group of its own was dropped: with so
+few genes it added nothing. How HIF, risk and cell line context go
 together is shown in Figure 3 rather than by a third colour code here.
 
 <details>
@@ -1215,8 +1309,6 @@ risk_bars <- function(s, row, facet = NULL) {
 
 </details>
 
-## Variant 1: four groups
-
 Genes on two lists count in both groups in B and C (and in the corner
 counts of A, so the numbers match C); in A they are drawn once, in
 purple.
@@ -1242,56 +1334,19 @@ quad_plot(g_hr, "hif", hif_cols, count_by = "hif4", count_data = cnt4) +
 
 </details>
 
-**Figure 2, variant 1. Four groups**
+**Figure 2. Survival association of the HIF-regulated genes**
 
 ![](Manuscript_Figures_files/figure-gfm/fig2_v1-1.png)<!-- -->
 
-**Variant 1: protective vs harmful per group (p_binom: within the group;
-p_vs_bg: Fisher vs all genes with HR)**
+**Protective vs harmful per group (p_binom: within the group; p_vs_bg:
+Fisher vs all genes with HR)**
 
 | group | N | protective | harmful | pct_prot | pct_harm | p_binom | OR_harm | p_vs_bg | p_prot_bg | p_harm_bg |
 |:---|---:|---:|---:|:---|:---|:---|---:|:---|:---|:---|
-| HIF1A up | 276 | 38 | 32 | 13.8% | 11.6% | 5.5e-01 | 0.71 | 1.5e-01 | 7.3e-06 | 1.2e-12 |
-| HIF2A up | 873 | 153 | 98 | 17.5% | 11.2% | 6.2e-04 | 0.53 | 8.8e-07 | 1.8e-07 | 9.2e-39 |
-| HIF1A down | 59 | 8 | 5 | 13.6% | 8.5% | 5.8e-01 | 0.53 | 2.8e-01 | 4.9e-02 | 1.5e-04 |
-| HIF2A down | 407 | 40 | 162 | 9.8% | 39.8% | 1.3e-18 | 3.49 | 9.2e-15 | 1.6e-14 | 1.3e-05 |
-
-## Variant 2: HIF1A+HIF2A as its own group
-
-<details>
-
-<summary>
-
-Code
-</summary>
-
-``` r
-s2 <- risk_stats(g_hr, grp6)
-quad_plot(g_hr, "hif", hif_cols) +
-  waterfall(g_hr, "grp6", ncol = 3) +
-  risk_bars(s2, "grp6") +
-  plot_layout(widths = c(8, 9, 6)) +
-  plot_annotation(title = fig2_title,
-                  subtitle = "Six groups, HIF1A+HIF2A separate; hazard ratio from the high-risk microarray cohort",
-                  theme = fig_title_theme)
-```
-
-</details>
-
-**Figure 2, variant 2. Six groups, HIF1A+HIF2A separate**
-
-![](Manuscript_Figures_files/figure-gfm/fig2_v2-1.png)<!-- -->
-
-**Variant 2: protective vs harmful per group**
-
-| grp6 | N | protective | harmful | pct_prot | pct_harm | p_binom | OR_harm | p_vs_bg | p_prot_bg | p_harm_bg |
-|:---|---:|---:|---:|:---|:---|:---|---:|:---|:---|:---|
-| HIF1A up | 246 | 35 | 30 | 14.2% | 12.2% | 6.2e-01 | 0.72 | 2.1e-01 | 4.7e-05 | 1.1e-10 |
-| HIF1A+HIF2A up | 30 | 3 | 2 | 10.0% | 6.7% | 1.0e+00 | 0.56 | 6.7e-01 | 5.9e-02 | 4.2e-03 |
-| HIF2A up | 843 | 150 | 96 | 17.8% | 11.4% | 7.0e-04 | 0.53 | 1.3e-06 | 7.5e-07 | 8.8e-37 |
-| HIF1A down | 51 | 7 | 4 | 13.7% | 7.8% | 5.5e-01 | 0.48 | 3.6e-01 | 7.4e-02 | 3.0e-04 |
-| HIF1A+HIF2A down | 8 | 1 | 1 | 12.5% | 12.5% | 1.0e+00 | 0.84 | 1.0e+00 | 6.9e-01 | 4.5e-01 |
-| HIF2A down | 399 | 39 | 161 | 9.8% | 40.4% | 8.3e-19 | 3.56 | 6.3e-15 | 2.2e-14 | 6.3e-06 |
+| HIF1A up | 121 | 16 | 14 | 13.2% | 11.6% | 8.6e-01 | 0.74 | 4.6e-01 | 1.6e-03 | 3.3e-06 |
+| HIF2A up | 418 | 83 | 43 | 19.9% | 10.3% | 4.6e-04 | 0.43 | 5.3e-06 | 1.3e-02 | 1.2e-21 |
+| HIF1A down | 9 | 2 | 1 | 22.2% | 11.1% | 1.0e+00 | 0.42 | 6.0e-01 | 1.0e+00 | 3.0e-01 |
+| HIF2A down | 116 | 12 | 53 | 10.3% | 45.7% | 2.8e-07 | 3.75 | 7.2e-06 | 9.7e-05 | 3.4e-04 |
 
 # Figure 3: UMAP
 
@@ -1406,35 +1461,38 @@ umap_num("kelly", 3, "Hypoxia response in Kelly", "log2 Hx vs Nx") +
 
 ![](Manuscript_Figures_files/figure-gfm/fig3-1.png)<!-- -->
 
-**Leiden clusters (1574 genes): medians of the response (log2 Hx vs Nx)
+**Leiden clusters (647 genes): medians of the response (log2 Hx vs Nx)
 and HIF dependence (negative = KO loses the response)**
 
 | cluster | genes | % up | Kelly | SK-N-AS | SH-SY5Y | HIF1A dep | HIF2A dep | % HIF1A | % HIF2A | % Kelly-specific | % shared | HR | % harmful | % protective |
 |:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | 269 | 100 | 2.62 | 0.33 | 0.57 | 0.27 | -1.90 | 1 | 94 | 48 | 52 | 0.90 | 2 | 13 |
-| 2 | 236 | 100 | 1.63 | 0.82 | 1.16 | -1.10 | 0.56 | 95 | 3 | 15 | 84 | 0.99 | 11 | 15 |
-| 3 | 126 | 99 | 1.11 | 0.30 | 0.35 | 0.12 | -0.85 | 5 | 94 | 36 | 62 | 1.75 | 74 | 0 |
-| 4 | 192 | 99 | 1.08 | 0.18 | 0.05 | 0.23 | -0.89 | 1 | 96 | 49 | 49 | 0.64 | 0 | 54 |
-| 5 | 104 | 97 | 0.83 | 1.17 | 0.45 | 0.13 | -0.63 | 4 | 94 | 10 | 90 | 0.91 | 1 | 13 |
-| 6 | 194 | 100 | 0.81 | 0.00 | 0.00 | 0.25 | -0.70 | 4 | 94 | 45 | 48 | 1.01 | 0 | 0 |
-| 7 | 336 | 0 | -1.34 | -0.11 | -0.50 | 0.02 | -1.00 | 14 | 83 | 38 | 61 | 0.99 | 15 | 14 |
-| 8 | 117 | 1 | -1.48 | -0.65 | -0.60 | 0.31 | -1.14 | 2 | 98 | 22 | 76 | 3.07 | 100 | 0 |
+| 1 | 126 | 100 | 3.15 | 0.52 | 0.58 | 0.21 | -2.09 | 2 | 90 | 42 | 58 | 0.82 | 2 | 24 |
+| 2 | 96 | 100 | 1.69 | 1.03 | 1.47 | -1.22 | 0.53 | 99 | 1 | 12 | 86 | 1.01 | 11 | 15 |
+| 3 | 103 | 100 | 1.59 | 0.12 | 0.10 | 0.56 | -1.38 | 0 | 99 | 56 | 43 | 0.97 | 2 | 0 |
+| 4 | 106 | 97 | 1.07 | 0.27 | 0.01 | 0.21 | -0.86 | 4 | 94 | 44 | 55 | 0.66 | 0 | 51 |
+| 5 | 104 | 89 | 0.89 | 0.22 | 0.31 | 0.05 | -0.70 | 8 | 89 | 32 | 64 | 1.37 | 39 | 0 |
+| 6 | 60 | 2 | -1.52 | -0.52 | -0.59 | 0.31 | -1.19 | 2 | 98 | 35 | 63 | 2.50 | 90 | 0 |
+| 7 | 52 | 0 | -1.69 | -0.17 | -0.51 | 0.04 | -1.14 | 6 | 94 | 44 | 54 | 0.82 | 0 | 25 |
 
 # Figure 4: Gene clusters
 
 The Leiden clusters of Figure 3, each introduced by what it does and
-what it means clinically. Clusters 1 and 6 lie next to each other in the
-UMAP and enrich for the same programs, so they are shown as one block;
-clusters 4, 5 and 7 carry no clear program and are in the appendix. Per
-block:
+what it means clinically. Four blocks, which line up with the clinical
+reading of Figure 5: clusters 1 and 4 together (both induced by HIF2A
+and leaning protective), cluster 2 (the classic HIF1A response), cluster
+5 (induced by HIF2A, leaning harmful) and cluster 6 (repressed,
+harmful). Clusters 3 and 7 carry no clear survival signal and are in the
+appendix. (For the full lists the blocks were 1 + 6, 2, 3 and 8; switch
+`use_cutrun`.) Per block:
 
 - **Hallmark heading**: the best MSigDB hallmark sets (50 curated
   programs) - a coarse but interpretable name for the cluster.
 - **UMAP zoom**: the cluster in colour on all genes in grey.
 - **response vs risk**: the scatter of Figure 2A with only the cluster’s
   genes (colour = HIF target, grey = HR not significant, shape =
-  interaction group). Axes are the same in every block (97.5% of all
-  genes fit); genes outside sit on the border with a small arrow.
+  interaction group). Axes are the same in every block (x -2 to 2.5, y
+  -4 to 10; 97.8% of all genes fit); genes outside sit on the border
+  with a small arrow.
 - **fingerprint**: four tracks summarising the cluster - direction of
   the hypoxic response, hazard ratio (median and interquartile range),
   HIF target and interaction group. Colours as in the panels beside
@@ -1459,9 +1517,17 @@ Code
 </summary>
 
 ``` r
-# Blocks of Figure 4: 1 and 6 together, the rest of the clusters on their own.
-f4_main <- list(`1 + 6` = c("1", "6"), `2` = "2", `3` = "3", `8` = "8")
-f4_app  <- list(`4` = "4", `5` = "5", `7` = "7")
+# Blocks of Figure 4. The selection belongs to one clustering (seeded, so
+# stable as long as the gene set does not change).
+# CUT&RUN lists: 1 and 4 together (both HIF2A up, protective-leaning), 2, 5
+# and 6; 3 and 7 in the appendix. Full lists: 1 and 6 together, 2, 3, 8.
+if (use_cutrun) {
+  f4_main <- list(`1 + 4` = c("1", "4"), `2` = "2", `5` = "5", `6` = "6")
+  f4_app  <- list(`3` = "3", `7` = "7")
+} else {
+  f4_main <- list(`1 + 6` = c("1", "6"), `2` = "2", `3` = "3", `8` = "8")
+  f4_app  <- list(`4` = "4", `5` = "5", `7` = "7")
+}
 f4_groups <- c(f4_main, f4_app)
 cl_sets <- lapply(f4_groups, function(k) ud$Ensembl[ud$cluster %in% k])
 go_univ <- bg$Ensembl
@@ -1508,6 +1574,7 @@ if (is.null(enr) || !identical(enr$sets, cl_sets) || !identical(enr$univ, go_uni
 # Greedy redundancy filter: walk down by p, keep a term only if it shares
 # at most half of its genes (Jaccard) with every term kept so far.
 go_top <- function(r, n = 5, jac = 0.5) {
+  if (!nrow(r)) return(tibble())
   r <- r %>% dplyr::filter(Count >= 3, pvalue < 0.01) %>% dplyr::arrange(pvalue)
   keep <- integer(0); sets <- strsplit(r$geneID, "/")
   for (i in seq_len(nrow(r))) {
@@ -1518,8 +1585,13 @@ go_top <- function(r, n = 5, jac = 0.5) {
   r[keep, ]
 }
 go_sel   <- purrr::imap_dfr(enr$go, ~ go_top(.x) %>% dplyr::mutate(block = .y))
-hall_sel <- purrr::imap_dfr(enr$hall, ~ .x %>% dplyr::filter(p.adjust < 0.05) %>%
+hall_sel <- purrr::imap_dfr(enr$hall, ~ if (!nrow(.x)) tibble() else .x %>% dplyr::filter(p.adjust < 0.05) %>%
                               dplyr::arrange(pvalue) %>% head(3) %>% dplyr::mutate(block = .y))
+# blocks without any term leave no rows; keep the columns the plots filter on
+if (!nrow(go_sel))   go_sel   <- tibble(block = character(), Description = character(), Count = integer(),
+                                        pvalue = numeric(), p.adjust = numeric())
+if (!nrow(hall_sel)) hall_sel <- tibble(block = character(), ID = character(), Count = integer(),
+                                        pvalue = numeric(), p.adjust = numeric())
 
 # Hallmark names read as prose; keep the acronyms upper case.
 acr <- c("TNFA","NFKB","MYC","E2F","G2M","IL2","IL6","STAT5","STAT3","JAK","KRAS","MTORC1",
@@ -1538,18 +1610,15 @@ tab(hall_sel %>% dplyr::transmute(block, hallmark = nice_term(ID), genes = Count
 
 **Hallmark sets per block (padj \< 0.05, top 3)**
 
-| block | hallmark                          | genes | p       | padj    |
-|:------|:----------------------------------|------:|:--------|:--------|
-| 1 + 6 | Epithelial mesenchymal transition |    20 | 6.6e-08 | 2.7e-06 |
-| 1 + 6 | Estrogen response late            |    15 | 8.5e-05 | 1.7e-03 |
-| 1 + 6 | Angiogenesis                      |     6 | 1.9e-04 | 2.6e-03 |
-| 2     | Hypoxia                           |    26 | 7.6e-18 | 2.6e-16 |
-| 2     | Glycolysis                        |    15 | 1.1e-06 | 1.8e-05 |
-| 2     | Myogenesis                        |    10 | 5.8e-04 | 6.6e-03 |
-| 8     | MYC targets v2                    |    10 | 4.6e-10 | 1.0e-08 |
-| 8     | E2F targets                       |    13 | 1.5e-07 | 1.7e-06 |
-| 8     | MYC targets v1                    |    12 | 1.1e-06 | 7.3e-06 |
-| 4     | Coagulation                       |     5 | 1.2e-03 | 2.9e-02 |
+| block | hallmark               | genes | p       | padj    |
+|:------|:-----------------------|------:|:--------|:--------|
+| 1 + 4 | KRAS signaling up      |     9 | 6.8e-04 | 2.4e-02 |
+| 2     | Hypoxia                |    13 | 1.6e-09 | 4.7e-08 |
+| 2     | Glycolysis             |     7 | 1.3e-03 | 1.9e-02 |
+| 6     | MYC targets v2         |     6 | 5.8e-07 | 9.8e-06 |
+| 6     | E2F targets            |     6 | 6.8e-04 | 5.8e-03 |
+| 3     | Angiogenesis           |     3 | 1.6e-03 | 2.8e-02 |
+| 3     | Estrogen response late |     6 | 1.9e-03 | 2.8e-02 |
 
 <details>
 
@@ -1570,41 +1639,34 @@ tab(go_sel %>% dplyr::transmute(block, term = Description, genes = Count,
 
 | block | term | genes | p | padj |
 |:---|:---|---:|:---|:---|
-| 1 + 6 | blood vessel development | 38 | 8.3e-10 | 2.5e-06 |
-| 1 + 6 | G protein-coupled receptor signaling pathway | 39 | 4.9e-09 | 4.9e-06 |
-| 1 + 6 | animal organ morphogenesis | 33 | 5.7e-07 | 2.2e-04 |
-| 1 + 6 | neuropeptide signaling pathway | 11 | 6.3e-07 | 2.2e-04 |
-| 1 + 6 | extracellular matrix organization | 20 | 7.4e-07 | 2.2e-04 |
-| 2 | response to hypoxia | 15 | 1.1e-06 | 2.0e-03 |
-| 2 | G protein-coupled receptor signaling pathway | 20 | 2.7e-05 | 1.5e-02 |
-| 2 | ribonucleoside diphosphate catabolic process | 7 | 1.1e-04 | 3.3e-02 |
-| 2 | G protein-coupled receptor signaling pathway, coupled to cyclic nucleotide second messenger | 4 | 1.3e-04 | 3.4e-02 |
-| 2 | cell-cell adhesion mediated by integrin | 4 | 1.7e-04 | 3.8e-02 |
-| 3 | nucleosome assembly | 5 | 1.3e-04 | 9.0e-02 |
-| 3 | innate immune response in mucosa | 3 | 1.8e-04 | 9.0e-02 |
-| 3 | positive regulation of morphogenesis of an epithelium | 3 | 4.3e-04 | 9.0e-02 |
-| 3 | defense response to Gram-positive bacterium | 3 | 1.7e-03 | 1.7e-01 |
-| 3 | cilium movement | 5 | 2.6e-03 | 1.9e-01 |
-| 8 | DNA-templated DNA replication | 14 | 3.4e-11 | 4.2e-08 |
-| 8 | double-strand break repair via break-induced replication | 6 | 1.2e-10 | 7.3e-08 |
-| 8 | mitotic DNA replication | 6 | 2.0e-09 | 7.1e-07 |
-| 8 | ribosome biogenesis | 14 | 3.5e-07 | 4.8e-05 |
-| 8 | maturation of SSU-rRNA | 7 | 2.2e-06 | 2.2e-04 |
-| 4 | regulation of transmembrane transport | 11 | 2.2e-04 | 1.2e-01 |
-| 4 | positive regulation of macrophage activation | 3 | 2.5e-04 | 1.2e-01 |
-| 4 | homophilic cell adhesion via plasma membrane adhesion molecules | 8 | 2.6e-04 | 1.2e-01 |
-| 4 | heterophilic cell-cell adhesion via plasma membrane cell adhesion molecules | 4 | 3.1e-04 | 1.2e-01 |
-| 4 | regulation of inflammatory response | 10 | 3.2e-04 | 1.2e-01 |
-| 5 | sensory perception | 8 | 7.4e-05 | 9.1e-02 |
-| 5 | hindbrain development | 4 | 5.9e-04 | 3.6e-01 |
-| 5 | muscle tissue development | 6 | 1.1e-03 | 3.7e-01 |
-| 5 | aminoglycan metabolic process | 3 | 2.1e-03 | 3.7e-01 |
-| 5 | vasculature development | 8 | 3.0e-03 | 3.7e-01 |
-| 7 | animal organ morphogenesis | 27 | 9.1e-07 | 1.4e-03 |
-| 7 | morphogenesis of a branching epithelium | 9 | 2.0e-06 | 1.8e-03 |
-| 7 | regionalization | 15 | 2.8e-06 | 1.8e-03 |
-| 7 | embryonic morphogenesis | 19 | 4.1e-06 | 2.0e-03 |
-| 7 | renal system development | 15 | 6.4e-06 | 2.2e-03 |
+| 1 + 4 | inflammatory response | 23 | 1.3e-06 | 2.5e-03 |
+| 1 + 4 | vasculature development | 22 | 1.9e-06 | 2.5e-03 |
+| 1 + 4 | renal system process | 9 | 7.2e-06 | 4.8e-03 |
+| 1 + 4 | positive regulation of MAPK cascade | 16 | 1.2e-05 | 6.3e-03 |
+| 1 + 4 | positive regulation of response to external stimulus | 20 | 1.5e-05 | 6.4e-03 |
+| 2 | pyruvate metabolic process | 5 | 2.2e-04 | 1.1e-01 |
+| 2 | response to hypoxia | 7 | 4.9e-04 | 1.1e-01 |
+| 2 | sarcomere organization | 3 | 8.3e-04 | 1.1e-01 |
+| 2 | cell surface receptor signaling pathway via JAK-STAT | 4 | 1.5e-03 | 1.1e-01 |
+| 2 | glycogen metabolic process | 3 | 7.0e-03 | 1.7e-01 |
+| 5 | nucleosome organization | 8 | 1.8e-07 | 1.9e-04 |
+| 5 | innate immune response in mucosa | 4 | 5.0e-06 | 1.4e-03 |
+| 5 | cilium movement involved in cell motility | 6 | 2.4e-04 | 2.3e-02 |
+| 5 | gastrulation | 4 | 2.7e-03 | 1.4e-01 |
+| 5 | female pregnancy | 4 | 2.7e-03 | 1.4e-01 |
+| 6 | mitotic DNA replication | 3 | 4.9e-05 | 3.1e-02 |
+| 6 | DNA-templated DNA replication | 6 | 7.8e-05 | 3.1e-02 |
+| 6 | ribosome biogenesis | 8 | 9.9e-05 | 3.1e-02 |
+| 6 | DNA integrity checkpoint signaling | 5 | 2.0e-04 | 3.7e-02 |
+| 6 | maturation of SSU-rRNA | 4 | 3.4e-04 | 4.6e-02 |
+| 3 | protein activation cascade | 3 | 9.0e-05 | 1.4e-01 |
+| 3 | regulation of dopamine secretion | 3 | 3.5e-04 | 2.0e-01 |
+| 3 | negative regulation of secretion | 5 | 7.0e-04 | 2.6e-01 |
+| 3 | phospholipase C-activating G protein-coupled receptor signaling pathway | 4 | 2.0e-03 | 2.9e-01 |
+| 3 | acute inflammatory response | 3 | 2.7e-03 | 2.9e-01 |
+| 7 | myeloid leukocyte differentiation | 4 | 1.2e-03 | 4.2e-01 |
+| 7 | cartilage development | 3 | 4.3e-03 | 4.6e-01 |
+| 7 | organic cation transport | 3 | 4.7e-03 | 4.6e-01 |
 
 <details>
 
@@ -1794,7 +1856,7 @@ Code
 </summary>
 
 ``` r
-show_a4(fig4_plot(names(f4_main), "1 + 6") +
+show_a4(fig4_plot(names(f4_main), names(f4_main)[1]) +
           f4_title(paste0("Leiden clusters of Figure 3: hallmark programs, location in the UMAP, ",
                           "response vs survival risk (top 5 candidates named),\ncluster fingerprint ",
                           "and GO biological processes (light bars: padj >= 0.05)")),
@@ -1822,7 +1884,7 @@ or a harmful gene down, and **adverse** the other way round:
 | gene is repressed (down list) | adverse         | beneficial   |
 
 Genes without a survival association (`ns`) are left out of the count.
-As in Figure 2, variant 1: a gene on two lists counts in both.
+As in Figure 2: a gene on two lists counts in both.
 
 **This is a correlation argument, not a causal one.** The hazard ratio
 comes from expression differences between tumours, so it measures how a
@@ -1867,8 +1929,8 @@ adverse)**
 
 | hif   | beneficial | adverse | ratio | p       |
 |:------|-----------:|--------:|------:|:--------|
-| HIF1A |         43 |      40 |  1.07 | 8.3e-01 |
-| HIF2A |        315 |     138 |  2.28 | 5.4e-17 |
+| HIF1A |         17 |      16 |  1.06 | 1.0e+00 |
+| HIF2A |        136 |      55 |  2.47 | 4.2e-09 |
 
 <details>
 
@@ -1900,29 +1962,21 @@ tab(quad_hall %>% dplyr::filter(ID %in% quad_keep) %>%
 
 **Hallmark sets enriched in at least one quadrant (padj \< 0.05)**
 
-| quadrant                  | hallmark         | genes | padj    |
-|:--------------------------|:-----------------|------:|:--------|
-| HIF1A \| up, harmful      | Glycolysis       |     5 | 3.2e-04 |
-| HIF1A \| up, harmful      | MYC targets v1   |     1 | 4.4e-01 |
-| HIF1A \| up, harmful      | MTORC1 signaling |     3 | 4.7e-02 |
-| HIF1A \| up, harmful      | Hypoxia          |     8 | 9.5e-09 |
-| HIF1A \| up, protective   | MTORC1 signaling |     3 | 1.7e-01 |
-| HIF1A \| up, protective   | Glycolysis       |     2 | 3.1e-01 |
-| HIF1A \| up, protective   | Hypoxia          |     6 | 3.3e-04 |
-| HIF2A \| down, harmful    | MYC targets v2   |    11 | 2.2e-08 |
-| HIF2A \| down, harmful    | G2M checkpoint   |    12 | 3.5e-04 |
-| HIF2A \| down, harmful    | MTORC1 signaling |     6 | 4.4e-01 |
-| HIF2A \| down, harmful    | MYC targets v1   |    13 | 8.3e-05 |
-| HIF2A \| down, harmful    | E2F targets      |    13 | 8.3e-05 |
-| HIF2A \| down, harmful    | Glycolysis       |     3 | 9.0e-01 |
-| HIF2A \| down, protective | Coagulation      |     2 | 2.0e-01 |
-| HIF2A \| down, protective | Glycolysis       |     2 | 2.2e-01 |
-| HIF2A \| up, harmful      | Hypoxia          |     1 | 6.2e-01 |
-| HIF2A \| up, harmful      | E2F targets      |     1 | 6.6e-01 |
-| HIF2A \| up, protective   | Coagulation      |     5 | 1.9e-02 |
-| HIF2A \| up, protective   | Hypoxia          |     1 | 8.5e-01 |
-| HIF2A \| up, protective   | Glycolysis       |     1 | 8.5e-01 |
-| HIF2A \| up, protective   | MTORC1 signaling |     1 | 8.5e-01 |
+| quadrant                  | hallmark           | genes | padj    |
+|:--------------------------|:-------------------|------:|:--------|
+| HIF1A \| up, harmful      | Glycolysis         |     3 | 1.5e-02 |
+| HIF1A \| up, harmful      | Spermatogenesis    |     2 | 3.5e-02 |
+| HIF1A \| up, harmful      | Hypoxia            |     5 | 3.6e-05 |
+| HIF1A \| up, protective   | Glycolysis         |     2 | 1.7e-01 |
+| HIF1A \| up, protective   | Hypoxia            |     4 | 3.0e-03 |
+| HIF2A \| down, harmful    | E2F targets        |     6 | 2.7e-03 |
+| HIF2A \| down, harmful    | MYC targets v2     |     6 | 4.3e-06 |
+| HIF2A \| down, protective | Glycolysis         |     1 | 1.9e-01 |
+| HIF2A \| up, harmful      | Hypoxia            |     1 | 4.3e-01 |
+| HIF2A \| up, harmful      | E2F targets        |     1 | 4.5e-01 |
+| HIF2A \| up, protective   | Hedgehog signaling |     3 | 2.7e-02 |
+| HIF2A \| up, protective   | Hypoxia            |     1 | 7.1e-01 |
+| HIF2A \| up, protective   | Glycolysis         |     1 | 7.1e-01 |
 
 <details>
 
@@ -2017,45 +2071,39 @@ pC <- ggplot(f5c, aes(log2HR, log2FC)) +
 
 | HIF | move | risk | effect | gene | log2FC | HR | baseMean | pubmed_total | score |
 |:---|:---|:---|:---|:---|---:|---:|---:|---:|---:|
-| HIF1A | down | protective | adverse | EDNRA | -4.4 | 0.63 | 139 | 255 | 0.71 |
-| HIF1A | down | protective | adverse | DAB1 | -1.9 | 0.59 | 349 | 152 | 0.68 |
-| HIF1A | down | protective | adverse | LAMA4 | -3.1 | 0.55 | 368 | 141 | 0.64 |
-| HIF1A | down | protective | adverse | PLPP3 | -2.6 | 0.60 | 55 | 75 | 0.58 |
-| HIF1A | down | protective | adverse | SYT13 | -1.1 | 0.66 | 81 | 37 | 0.47 |
-| HIF1A | down | harmful | beneficial | TAF9B | -1.4 | 1.69 | 2102 | 62 | 0.64 |
-| HIF1A | down | harmful | beneficial | FLVCR1-DT | -1.4 | 1.76 | 88 | 10 | 0.32 |
-| HIF1A | down | harmful | beneficial | C20orf144 | -2.1 | 4.58 | 4 | 3 | 0.25 |
-| HIF1A | down | harmful | beneficial | LRRC8D-DT | -1.8 | 1.51 | 16 | 0 | 0.20 |
-| HIF1A | up | protective | beneficial | BHLHE41 | 4.6 | 0.62 | 572 | 111 | 0.80 |
-| HIF1A | up | protective | beneficial | BCAM | 8.3 | 0.37 | 423 | 98 | 0.80 |
-| HIF1A | up | protective | beneficial | GBE1 | 2.9 | 0.55 | 3518 | 116 | 0.78 |
-| HIF1A | up | protective | beneficial | P4HA2 | 3.2 | 0.65 | 2251 | 106 | 0.77 |
-| HIF1A | up | protective | beneficial | ANKZF1 | 3.0 | 0.33 | 3806 | 54 | 0.75 |
-| HIF1A | up | harmful | adverse | CHRNA4 | 11.3 | 2.47 | 1624 | 218 | 0.91 |
-| HIF1A | up | harmful | adverse | PGK1 | 2.4 | 4.39 | 65124 | 461 | 0.86 |
-| HIF1A | up | harmful | adverse | ENO1 | 1.4 | 3.30 | 176362 | 754 | 0.82 |
-| HIF1A | up | harmful | adverse | PDK1 | 2.4 | 2.39 | 12051 | 165 | 0.79 |
-| HIF1A | up | harmful | adverse | FAM162A | 2.7 | 1.70 | 11823 | 53 | 0.79 |
-| HIF2A | down | protective | adverse | NRP2 | -2.5 | 0.61 | 3096 | 170 | 0.80 |
-| HIF2A | down | protective | adverse | MAP3K5 | -3.2 | 0.52 | 219 | 611 | 0.76 |
-| HIF2A | down | protective | adverse | CD44 | -3.6 | 0.65 | 266 | 3514 | 0.74 |
-| HIF2A | down | protective | adverse | LFNG | -2.9 | 0.63 | 928 | 65 | 0.73 |
-| HIF2A | down | protective | adverse | ATP1A1 | -1.6 | 0.40 | 23958 | 553 | 0.71 |
-| HIF2A | down | harmful | beneficial | SULF2 | -6.1 | 2.03 | 4224 | 131 | 0.89 |
-| HIF2A | down | harmful | beneficial | CHGA | -1.9 | 1.70 | 168357 | 776 | 0.83 |
-| HIF2A | down | harmful | beneficial | CAD | -2.3 | 4.77 | 7924 | 309 | 0.78 |
-| HIF2A | down | harmful | beneficial | LSM2 | -3.5 | 4.67 | 834 | 109 | 0.78 |
-| HIF2A | down | harmful | beneficial | MTHFD1 | -2.0 | 4.04 | 8297 | 454 | 0.77 |
-| HIF2A | up | protective | beneficial | ARHGEF6 | 7.2 | 0.66 | 4085 | 101 | 0.89 |
-| HIF2A | up | protective | beneficial | HEY1 | 4.0 | 0.66 | 7742 | 208 | 0.87 |
-| HIF2A | up | protective | beneficial | TNFAIP3 | 6.5 | 0.65 | 132 | 935 | 0.83 |
-| HIF2A | up | protective | beneficial | ACHE | 5.4 | 0.41 | 203 | 375 | 0.83 |
-| HIF2A | up | protective | beneficial | SGK1 | 4.2 | 0.58 | 369 | 308 | 0.82 |
-| HIF2A | up | harmful | adverse | ADM | 7.7 | 1.74 | 1109 | 453 | 0.78 |
-| HIF2A | up | harmful | adverse | SPNS2 | 6.5 | 1.79 | 1478 | 41 | 0.77 |
-| HIF2A | up | harmful | adverse | VGF | 3.4 | 1.54 | 4255 | 98 | 0.76 |
-| HIF2A | up | harmful | adverse | PTGER2 | 1.7 | 1.67 | 770 | 436 | 0.74 |
-| HIF2A | up | harmful | adverse | H1-2 | 3.0 | 2.04 | 3694 | 282 | 0.74 |
+| HIF1A | down | protective | adverse | LAMA4 | -3.1 | 0.55 | 368 | 141 | 0.58 |
+| HIF1A | down | protective | adverse | DAPK2 | -1.1 | 0.62 | 24 | 72 | 0.30 |
+| HIF1A | down | harmful | beneficial | C20orf144 | -2.1 | 4.58 | 4 | 3 | 0.20 |
+| HIF1A | up | protective | beneficial | BCAM | 8.3 | 0.37 | 423 | 98 | 0.74 |
+| HIF1A | up | protective | beneficial | PGM1 | 1.4 | 0.54 | 6152 | 152 | 0.71 |
+| HIF1A | up | protective | beneficial | P4HA2 | 3.2 | 0.65 | 2251 | 106 | 0.71 |
+| HIF1A | up | protective | beneficial | ANKZF1 | 3.0 | 0.33 | 3806 | 54 | 0.70 |
+| HIF1A | up | protective | beneficial | WIPF3 | 6.3 | 0.49 | 650 | 28 | 0.65 |
+| HIF1A | up | harmful | adverse | PGK1 | 2.4 | 4.39 | 65124 | 461 | 0.83 |
+| HIF1A | up | harmful | adverse | PDK1 | 2.4 | 2.39 | 12051 | 165 | 0.75 |
+| HIF1A | up | harmful | adverse | FAM162A | 2.7 | 1.70 | 11823 | 53 | 0.75 |
+| HIF1A | up | harmful | adverse | PPP1R13L | 3.5 | 1.67 | 625 | 225 | 0.64 |
+| HIF1A | up | harmful | adverse | GYS1 | 2.0 | 5.40 | 3668 | 124 | 0.63 |
+| HIF2A | down | protective | adverse | CD44 | -3.6 | 0.65 | 266 | 3514 | 0.69 |
+| HIF2A | down | protective | adverse | MMP15 | -2.1 | 0.45 | 1107 | 107 | 0.61 |
+| HIF2A | down | protective | adverse | HRK | -2.0 | 0.56 | 625 | 80 | 0.58 |
+| HIF2A | down | protective | adverse | REEP1 | -2.5 | 0.51 | 353 | 81 | 0.57 |
+| HIF2A | down | protective | adverse | RIMS3 | -1.7 | 0.50 | 6875 | 22 | 0.56 |
+| HIF2A | down | harmful | beneficial | MTHFD1 | -2.0 | 4.04 | 8297 | 454 | 0.74 |
+| HIF2A | down | harmful | beneficial | MYBBP1A | -1.8 | 1.86 | 6914 | 336 | 0.74 |
+| HIF2A | down | harmful | beneficial | NME1 | -1.6 | 4.50 | 21690 | 1149 | 0.73 |
+| HIF2A | down | harmful | beneficial | TBX2 | -2.9 | 1.60 | 13298 | 90 | 0.72 |
+| HIF2A | down | harmful | beneficial | CABLES1 | -3.7 | 3.41 | 1025 | 77 | 0.70 |
+| HIF2A | up | protective | beneficial | ARHGEF6 | 7.2 | 0.66 | 4085 | 101 | 0.85 |
+| HIF2A | up | protective | beneficial | HEY1 | 4.0 | 0.66 | 7742 | 208 | 0.84 |
+| HIF2A | up | protective | beneficial | TNFAIP3 | 6.5 | 0.65 | 132 | 935 | 0.78 |
+| HIF2A | up | protective | beneficial | PIK3R1 | 1.6 | 0.36 | 9573 | 1008 | 0.78 |
+| HIF2A | up | protective | beneficial | ACHE | 5.4 | 0.41 | 203 | 375 | 0.78 |
+| HIF2A | up | harmful | adverse | ADM | 7.7 | 1.74 | 1109 | 453 | 0.74 |
+| HIF2A | up | harmful | adverse | SPNS2 | 6.5 | 1.79 | 1478 | 41 | 0.71 |
+| HIF2A | up | harmful | adverse | VGF | 3.4 | 1.54 | 4255 | 98 | 0.71 |
+| HIF2A | up | harmful | adverse | H1-2 | 3.0 | 2.04 | 3694 | 282 | 0.71 |
+| HIF2A | up | harmful | adverse | CCP110 | 2.4 | 4.24 | 8671 | 131 | 0.68 |
 
 # TOP candidates
 
@@ -2067,46 +2115,46 @@ appear in both). The full scored table is exported as
 
 | list | gene | HIF | interaction | log2FC | KO int. | baseMean | pubmed_total | HR | risk | score |
 |:---|:---|:---|:---|---:|---:|---:|---:|---:|:---|---:|
-| HIF1A up | CA9 | HIF1A | shared | 10.9 | -6.8 | 2877 | 1333 | 1.49 | ns | 0.96 |
-| HIF1A up | PFKFB3 | HIF1A | shared | 5.8 | -5.3 | 7128 | 390 | 1.47 | ns | 0.95 |
-| HIF1A up | CDKN1C | HIF1A+HIF2A | shared | 7.9 | -4.4 | 1967 | 581 | NA | NA | 0.93 |
-| HIF1A up | BNIP3 | HIF1A | shared | 3.2 | -3.5 | 19638 | 558 | 0.83 | ns | 0.92 |
-| HIF1A up | CHRNA4 | HIF1A | Kelly-specific | 11.3 | -7.3 | 1624 | 218 | 2.47 | harmful | 0.91 |
-| HIF1A up | NOG | HIF1A+HIF2A | shared | 12.1 | -5.5 | 1660 | 114 | 1.08 | ns | 0.88 |
-| HIF1A up | PGK1 | HIF1A | shared | 2.4 | -2.2 | 65124 | 461 | 4.39 | harmful | 0.86 |
-| HIF1A up | BIRC3 | HIF1A+HIF2A | Kelly-specific | 5.2 | -3.0 | 465 | 510 | 0.75 | ns | 0.85 |
-| HIF1A up | MCHR1 | HIF1A+HIF2A | shared | 6.1 | -2.0 | 1472 | 200 | 1.01 | ns | 0.83 |
-| HIF1A up | ITGB2 | HIF1A | Kelly-specific | 5.9 | -2.8 | 219 | 566 | 0.71 | ns | 0.83 |
-| HIF1A down | IGFBP3 | HIF1A | shared | -1.9 | 3.3 | 580 | 1438 | 1.06 | ns | 0.80 |
-| HIF1A down | ABCB1 | HIF1A | shared | -1.8 | 2.0 | 866 | 5050 | 0.81 | ns | 0.76 |
-| HIF1A down | EDNRA | HIF1A | Kelly-specific | -4.4 | 1.5 | 139 | 255 | 0.63 | protective | 0.71 |
-| HIF1A down | DAB1 | HIF1A+HIF2A | shared | -1.9 | 1.9 | 349 | 152 | 0.59 | protective | 0.68 |
-| HIF1A down | TAF9B | HIF1A | shared | -1.4 | 1.9 | 2102 | 62 | 1.69 | harmful | 0.64 |
-| HIF1A down | LAMA4 | HIF1A | shared | -3.1 | 1.1 | 368 | 141 | 0.55 | protective | 0.64 |
-| HIF1A down | WNT5A | HIF1A | Kelly-specific | -1.9 | 1.2 | 180 | 994 | 0.99 | ns | 0.63 |
-| HIF1A down | LGR5 | HIF1A | Kelly-specific | -1.9 | 1.0 | 360 | 485 | 1.02 | ns | 0.63 |
-| HIF1A down | TGFBR2 | HIF1A | Kelly-specific | -1.4 | 1.6 | 82 | 748 | 0.68 | ns | 0.61 |
-| HIF1A down | GABRA1 | HIF1A | shared | -1.6 | 2.2 | 27 | 274 | 0.91 | ns | 0.60 |
-| HIF2A up | EPO | HIF2A | shared | 12.5 | -6.2 | 4152 | 1202 | 0.96 | ns | 0.97 |
-| HIF2A up | AQP1 | HIF2A | shared | 7.7 | -2.8 | 12405 | 378 | 0.87 | ns | 0.93 |
-| HIF2A up | CDKN1C | HIF1A+HIF2A | shared | 7.9 | -4.4 | 1967 | 581 | NA | NA | 0.93 |
-| HIF2A up | ACKR3 | HIF2A | shared | 9.1 | -8.3 | 980 | 545 | 1.13 | ns | 0.92 |
-| HIF2A up | BCHE | HIF2A | Kelly-specific | 4.4 | -4.5 | 2485 | 316 | 0.95 | ns | 0.90 |
-| HIF2A up | GPER1 | HIF2A | Kelly-specific | 5.6 | -2.7 | 2112 | 711 | 1.28 | ns | 0.90 |
-| HIF2A up | NOD1 | HIF2A | Kelly-specific | 3.5 | -3.7 | 3248 | 515 | 0.88 | ns | 0.90 |
-| HIF2A up | NTRK2 | HIF2A | shared | 6.4 | -4.1 | 697 | 706 | 1.11 | ns | 0.90 |
-| HIF2A up | FLT1 | HIF2A | Kelly-specific | 12.0 | -8.1 | 275 | 2122 | 0.94 | ns | 0.89 |
-| HIF2A up | PAX7 | HIF2A | shared | 5.7 | -4.3 | 1122 | 302 | 0.89 | ns | 0.89 |
-| HIF2A down | RET | HIF2A | shared | -4.9 | 2.7 | 4530 | 2445 | 1.30 | ns | 0.92 |
-| HIF2A down | SULF2 | HIF2A | Kelly-specific | -6.1 | 3.8 | 4224 | 131 | 2.03 | harmful | 0.89 |
-| HIF2A down | SLC6A2 | HIF2A | Kelly-specific | -2.6 | 2.3 | 4686 | 558 | 0.80 | ns | 0.85 |
-| HIF2A down | CHGA | HIF2A | Kelly-specific | -1.9 | 2.1 | 168357 | 776 | 1.70 | harmful | 0.83 |
-| HIF2A down | ADRA2A | HIF2A | Kelly-specific | -3.8 | 2.9 | 338 | 425 | 0.98 | ns | 0.82 |
-| HIF2A down | ADAMTS9 | HIF2A | Kelly-specific | -3.6 | 2.5 | 1252 | 161 | 1.20 | ns | 0.81 |
-| HIF2A down | NRP2 | HIF2A | shared | -2.5 | 2.4 | 3096 | 170 | 0.61 | protective | 0.80 |
-| HIF2A down | GRK5 | HIF2A | Kelly-specific | -2.2 | 2.0 | 2824 | 223 | NA | NA | 0.78 |
-| HIF2A down | CAD | HIF2A | shared | -2.3 | 1.4 | 7924 | 309 | 4.77 | harmful | 0.78 |
-| HIF2A down | LSM2 | HIF2A | shared | -3.5 | 2.6 | 834 | 109 | 4.67 | harmful | 0.78 |
+| HIF1A up | CA9 | HIF1A | shared | 10.9 | -6.8 | 2877 | 1333 | 1.49 | ns | 0.94 |
+| HIF1A up | PFKFB3 | HIF1A | shared | 5.8 | -5.3 | 7128 | 390 | 1.47 | ns | 0.93 |
+| HIF1A up | NOG | HIF1A+HIF2A | shared | 12.1 | -5.5 | 1660 | 114 | 1.08 | ns | 0.84 |
+| HIF1A up | PGK1 | HIF1A | shared | 2.4 | -2.2 | 65124 | 461 | 4.39 | harmful | 0.83 |
+| HIF1A up | BIRC3 | HIF1A+HIF2A | Kelly-specific | 5.2 | -3.0 | 465 | 510 | 0.75 | ns | 0.80 |
+| HIF1A up | MCHR1 | HIF1A+HIF2A | shared | 6.1 | -2.0 | 1472 | 200 | 1.01 | ns | 0.79 |
+| HIF1A up | PDK1 | HIF1A | shared | 2.4 | -1.7 | 12051 | 165 | 2.39 | harmful | 0.75 |
+| HIF1A up | FAM162A | HIF1A | shared | 2.7 | -3.6 | 11823 | 53 | 1.70 | harmful | 0.75 |
+| HIF1A up | TLX1 | HIF1A+HIF2A | shared | 11.7 | -3.6 | 208 | 126 | 1.07 | ns | 0.75 |
+| HIF1A up | BCAM | HIF1A | shared | 8.3 | -3.1 | 423 | 98 | 0.37 | protective | 0.74 |
+| HIF1A down | LAMA4 | HIF1A | shared | -3.1 | 1.1 | 368 | 141 | 0.55 | protective | 0.58 |
+| HIF1A down | GSC | HIF1A | shared | -4.0 | 1.9 | 9 | 57 | 1.41 | ns | 0.46 |
+| HIF1A down | PKNOX2 | HIF1A | shared | -1.1 | 1.5 | 31 | 39 | 0.81 | ns | 0.33 |
+| HIF1A down | NIPAL4 | HIF1A | shared | -1.9 | 1.3 | 7 | 47 | NA | NA | 0.31 |
+| HIF1A down | DAPK2 | HIF1A | shared | -1.1 | 1.0 | 24 | 72 | 0.62 | protective | 0.30 |
+| HIF1A down | LINC02875 | HIF1A+HIF2A | Kelly-specific | -2.4 | 1.3 | 20 | 13 | NA | NA | 0.29 |
+| HIF1A down | SYT16 | HIF1A | shared | -1.2 | 1.0 | 63 | 23 | 1.21 | ns | 0.26 |
+| HIF1A down | CFAP221 | HIF1A | shared | -2.6 | 1.3 | 6 | 14 | 0.81 | ns | 0.25 |
+| HIF1A down | LINC01121 | HIF1A | shared | -2.3 | 2.1 | 3 | 3 | 1.36 | ns | 0.22 |
+| HIF1A down | C20orf144 | HIF1A | shared | -2.1 | 1.8 | 4 | 3 | 4.58 | harmful | 0.20 |
+| HIF2A up | EPO | HIF2A | shared | 12.5 | -6.2 | 4152 | 1202 | 0.96 | ns | 0.96 |
+| HIF2A up | AQP1 | HIF2A | shared | 7.7 | -2.8 | 12405 | 378 | 0.87 | ns | 0.92 |
+| HIF2A up | BCHE | HIF2A | Kelly-specific | 4.4 | -4.5 | 2485 | 316 | 0.95 | ns | 0.87 |
+| HIF2A up | NOD1 | HIF2A | Kelly-specific | 3.5 | -3.7 | 3248 | 515 | 0.88 | ns | 0.87 |
+| HIF2A up | GPER1 | HIF2A | Kelly-specific | 5.6 | -2.7 | 2112 | 711 | 1.28 | ns | 0.87 |
+| HIF2A up | FLT1 | HIF2A | Kelly-specific | 12.0 | -8.1 | 275 | 2122 | 0.94 | ns | 0.86 |
+| HIF2A up | ARHGEF6 | HIF2A | shared | 7.2 | -7.1 | 4085 | 101 | 0.66 | protective | 0.85 |
+| HIF2A up | PAX7 | HIF2A | shared | 5.7 | -4.3 | 1122 | 302 | 0.89 | ns | 0.85 |
+| HIF2A up | SST | HIF2A | shared | 4.4 | -2.6 | 24463 | 138 | 0.94 | ns | 0.84 |
+| HIF2A up | NOG | HIF1A+HIF2A | shared | 12.1 | -5.5 | 1660 | 114 | 1.08 | ns | 0.84 |
+| HIF2A down | SLC6A2 | HIF2A | Kelly-specific | -2.6 | 2.3 | 4686 | 558 | 0.80 | ns | 0.82 |
+| HIF2A down | ADAMTS9 | HIF2A | Kelly-specific | -3.6 | 2.5 | 1252 | 161 | 1.20 | ns | 0.76 |
+| HIF2A down | MTHFD1 | HIF2A | shared | -2.0 | 1.4 | 8297 | 454 | 4.04 | harmful | 0.74 |
+| HIF2A down | GRK5 | HIF2A | Kelly-specific | -2.2 | 2.0 | 2824 | 223 | NA | NA | 0.74 |
+| HIF2A down | MYBBP1A | HIF2A | Kelly-specific | -1.8 | 1.6 | 6914 | 336 | 1.86 | harmful | 0.74 |
+| HIF2A down | NME1 | HIF2A | Kelly-specific | -1.6 | 1.3 | 21690 | 1149 | 4.50 | harmful | 0.73 |
+| HIF2A down | HGF | HIF2A | Kelly-specific | -1.9 | 1.5 | 2451 | 1743 | 1.08 | ns | 0.73 |
+| HIF2A down | HTR3A | HIF2A | shared | -3.5 | 2.0 | 600 | 190 | 0.73 | ns | 0.72 |
+| HIF2A down | TBX2 | HIF2A | Kelly-specific | -2.9 | 1.5 | 13298 | 90 | 1.60 | harmful | 0.72 |
+| HIF2A down | ARHGEF28 | HIF2A | Kelly-specific | -5.0 | 2.9 | 1277 | 50 | 1.13 | ns | 0.71 |
 
 # Appendix: Figure 1 variants
 
@@ -2171,12 +2219,12 @@ tab(as.data.frame.matrix(table(genes$grp6, genes$pattern)) %>% tibble::rownames_
 
 | group | all 3 lines | Kelly + 1 line | Kelly only | Kelly, SK/SH unclear | other |
 |:---|---:|---:|---:|---:|---:|
-| HIF1A up | 88 | 106 | 15 | 119 | 3 |
-| HIF1A+HIF2A up | 3 | 14 | 2 | 28 | 0 |
-| HIF2A up | 59 | 256 | 215 | 768 | 9 |
-| HIF1A down | 4 | 9 | 9 | 40 | 0 |
-| HIF1A+HIF2A down | 0 | 1 | 1 | 11 | 0 |
-| HIF2A down | 17 | 93 | 99 | 285 | 8 |
+| HIF1A up | 41 | 51 | 5 | 21 | 1 |
+| HIF1A+HIF2A up | 0 | 9 | 1 | 13 | 0 |
+| HIF2A up | 36 | 120 | 97 | 238 | 2 |
+| HIF1A down | 1 | 1 | 1 | 8 | 0 |
+| HIF1A+HIF2A down | 0 | 0 | 0 | 1 | 0 |
+| HIF2A down | 3 | 25 | 26 | 69 | 2 |
 
 **SK/SH only.** From all genes of the master table: hypoxia DEG in
 SK-N-AS or SH-SY5Y (the overlap of the two is small, so one line is
@@ -2222,17 +2270,16 @@ tab(sk_all %>% dplyr::count(line, dir) %>%
 
 | cutoff group         | shared | Kelly-specific | not testable | other |
 |:---------------------|-------:|---------------:|-------------:|------:|
-| all 3 lines          |    171 |              0 |            0 |     0 |
-| Kelly + 1 line       |    479 |              0 |            0 |     0 |
-| Kelly only           |     89 |            252 |            0 |     0 |
-| Kelly, SK/SH unclear |    723 |            450 |           78 |     0 |
-| other                |      0 |              0 |            0 |    20 |
+| all 3 lines          |     81 |              0 |            0 |     0 |
+| Kelly + 1 line       |    206 |              0 |            0 |     0 |
+| Kelly only           |     20 |            110 |            0 |     0 |
+| Kelly, SK/SH unclear |    160 |            184 |            6 |     0 |
+| other                |      0 |              0 |            0 |     5 |
 
 ## Figure 4: the remaining clusters
 
-Clusters 4, 5 and 7 carry no clear program - only cluster 4 reaches padj
-\< 0.05 for a single hallmark set (coagulation) - so they are not in
-Figure 4. Same layout.
+The clusters not in Figure 4 (CUT&RUN lists: 3 and 7; full lists: 4, 5
+and 7). Same layout.
 
 <details>
 
@@ -2242,8 +2289,9 @@ Code
 </summary>
 
 ``` r
-show_a4(fig4_plot(names(f4_app), "4") +
-          f4_title("Clusters 4, 5 and 7: no or only weak hallmark enrichment"),
+# empty for the CUT&RUN lists until the clusters are chosen
+if (length(f4_app)) show_a4(fig4_plot(names(f4_app), "4") +
+          f4_title(paste("Clusters", paste(names(f4_app), collapse = ", "), "- not in Figure 4")),
         "fig4_rest")
 ```
 
@@ -2322,15 +2370,15 @@ tab(hm_set %>% dplyr::count(pattern, dir) %>%
 
 </details>
 
-**Heatmap genes (1041) by responding lines and direction, and how many
+**Heatmap genes (467) by responding lines and direction, and how many
 are named**
 
 | pattern        |  up | down | named |
 |:---------------|----:|-----:|------:|
-| Kelly only     | 232 |  109 |    15 |
-| Kelly + 1 line | 376 |  103 |    18 |
-| all 3 lines    | 150 |   21 |    11 |
-| SK/SH only     |  40 |   10 |     6 |
+| Kelly only     | 103 |   27 |    14 |
+| Kelly + 1 line | 180 |   26 |    17 |
+| all 3 lines    |  77 |    4 |    11 |
+| SK/SH only     |  40 |   10 |     8 |
 
 <details>
 
@@ -2355,9 +2403,9 @@ absolute response per line**
 
 | pattern | genes | % up | % HIF1A | % HIF2A | Kelly \|log2\| | SK-N-AS \|log2\| | SH-SY5Y \|log2\| |
 |:---|---:|---:|---:|---:|---:|---:|---:|
-| Kelly only | 341 | 68 | 7 | 92 | 1.15 | 0.18 | 0.20 |
-| Kelly + 1 line | 479 | 78 | 24 | 73 | 1.45 | 0.81 | 0.99 |
-| all 3 lines | 171 | 88 | 54 | 44 | 1.96 | 1.50 | 1.64 |
+| Kelly only | 130 | 79 | 5 | 95 | 1.50 | 0.22 | 0.20 |
+| Kelly + 1 line | 206 | 87 | 25 | 70 | 1.56 | 0.82 | 0.98 |
+| all 3 lines | 81 | 95 | 52 | 48 | 2.40 | 1.54 | 1.66 |
 | SK/SH only | 50 | 80 | 0 | 0 | 0.09 | 1.67 | 0.47 |
 
 ## Variant: rows grouped by HIF list

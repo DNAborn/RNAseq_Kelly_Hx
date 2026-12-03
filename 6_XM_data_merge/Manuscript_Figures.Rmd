@@ -62,6 +62,25 @@ respective HIF (interaction term in the KO). The annotation - hazard ratio,
 literature counts, responses in SK-N-AS and SH-SY5Y - comes from the master
 table, the per-sample expression from the VST cache built in the Dive.
 
+**CUT&RUN filter.** The lists are further restricted to genes with a HIF1B
+(ARNT) CUT&RUN peak within 100 kb, i.e. likely direct targets. The filtered
+files carry only gene names and Ensembl IDs, so the numbers (log2FC,
+interaction term, baseMean) still come from the full lists; every gene of the
+filtered files is on the matching full list. The files map as follows (the
+two overlap files, `HIF1A_HIF2A_unique_genes` and
+`HIF1A_down_HIF2A_GroupIII_shared`, are the intersections of the up- and of
+the down-lists and are not needed - genes on two lists are found below):
+
+| Group | Full list | CUT&RUN-filtered |
+|---|---|---|
+| HIF1A up | `HIF1a_regulated_DEGs_new_alternative` | `HIF1A_unique_genes_100kb_alternative` |
+| HIF1A down | `HIF1a_downregulated_DEGs_positive_interaction_alternative` | `HIF1A_down_unique_genes_100kb_alternative` |
+| HIF2A up | `HIF2a_regulated_DEGs_alternative` | `HIF2A_unique_genes_100kb_alternative` |
+| HIF2A down | `HIF2a_GroupIII_positive_interaction_WT_down` | `HIF2A_GroupIII_unique_genes_100kb_alternative` |
+
+`use_cutrun` switches the filter; `FALSE` gives the full lists (state of
+commit `d608ac3`).
+
 ```{r load_data}
 
 in_dir <- here::here("6_XM_data_merge")
@@ -82,6 +101,11 @@ list_files <- c(`HIF1A up`   = "HIF1a_regulated_DEGs_new_alternative.xlsx",
                 `HIF1A down` = "HIF1a_downregulated_DEGs_positive_interaction_alternative.xlsx",
                 `HIF2A up`   = "HIF2a_regulated_DEGs_alternative.xlsx",
                 `HIF2A down` = "HIF2a_GroupIII_positive_interaction_WT_down.xlsx")
+use_cutrun <- TRUE
+cutrun_files <- c(`HIF1A up`   = "HIF1A_unique_genes_100kb_alternative.xlsx",
+                  `HIF1A down` = "HIF1A_down_unique_genes_100kb_alternative.xlsx",
+                  `HIF2A up`   = "HIF2A_unique_genes_100kb_alternative.xlsx",
+                  `HIF2A down` = "HIF2A_GroupIII_unique_genes_100kb_alternative.xlsx")
 
 lists <- purrr::imap_dfr(list_files, function(f, grp) {
   d <- readxl::read_xlsx(file.path(in_dir, "gene_lists", f))
@@ -92,19 +116,32 @@ lists <- purrr::imap_dfr(list_files, function(f, grp) {
 }) %>%
   dplyr::mutate(hif = sub(" .*", "", list), dir = sub(".* ", "", list),
                 list = factor(list, levels = names(list_files)))
+n_full <- table(lists$list)
+lists_full <- lists        # before the CUT&RUN filter, for Figure 0
+
+if (use_cutrun) {
+  cutrun <- purrr::imap_dfr(cutrun_files, function(f, grp)
+    tibble(list = grp, Ensembl = readxl::read_xlsx(file.path(in_dir, "gene_lists", f))$ensembl_gene_id))
+  # every filtered gene must be on its full list, or the numbers would be missing
+  stopifnot(nrow(dplyr::anti_join(cutrun, lists %>% dplyr::mutate(list = as.character(list)),
+                                  by = c("list", "Ensembl"))) == 0)
+  lists <- lists %>% dplyr::semi_join(cutrun %>% dplyr::mutate(list = factor(list, levels = names(list_files))),
+                                      by = c("list", "Ensembl"))
+}
 
 tab(lists %>% dplyr::count(list, name = "genes") %>%
+      dplyr::mutate(`full list` = as.integer(n_full[as.character(list)])) %>%
       dplyr::mutate(`log2FC range` = sapply(split(lists$log2FC, lists$list), function(x)
                       sprintf("%.1f to %.1f", min(x), max(x)))),
-    "The four gene lists")
+    paste0("The four gene lists", if (use_cutrun) " (CUT&RUN-filtered)"))
 ```
 
 `r sum(duplicated(lists$Ensembl))` genes are on two lists:
 `r sum(duplicated(lists$Ensembl[lists$dir == "up"]))` on both up-lists and
 `r sum(duplicated(lists$Ensembl[lists$dir == "down"]))` on both down-lists,
 never on an up- and a down-list. Below, every gene
-appears once, as `HIF1A`, `HIF2A` or `HIF1A+HIF2A`; whether the latter becomes
-its own group in the manuscript is still open (Figure 2 shows both versions).
+appears once, as `HIF1A`, `HIF2A` or `HIF1A+HIF2A`; Figure 2 instead counts
+the `HIF1A+HIF2A` genes on both of their lists.
 
 ```{r genes}
 
@@ -310,71 +347,113 @@ tab(genes %>% dplyr::filter(!is.na(label)) %>% dplyr::slice_max(score, n = 8) %>
     "Highest-scoring genes overall")
 ```
 
-# Figure 0: How the three data sets meet
+# Figure 0: How the data sets meet
 
 One figure for the whole study: every HIF-regulated gene runs from left to
 right through what each data set says about it. The ribbons are coloured by
-HIF target, so a group can be followed across all four axes. The coloured bar
-on top names the data set behind each axis:
+HIF target, so a group can be followed across the axes. The coloured bar on
+top names the data set behind each axis:
 
 | Data set | Samples | What it contributes |
 |---|---|---|
 | Kelly RNA-seq, WT and KOs | Kelly WT 31, HIF1A KO 19, HIF2A KO 16, ARNT KO 14 | which HIF drives the gene (interaction term in the KO), and the direction of the hypoxic response |
+| CUT&RUN HIF1B (ARNT), Kelly | | whether HIF1B binds within 100 kb of the gene, i.e. a likely direct target |
 | SK-N-AS and SH-SY5Y | 12 | whether the response is Kelly-specific or shared with the MYCN-non-amplified lines (interaction term across lines) |
 | Primary tumour microarray | high-risk neuroblastoma cohort | hazard ratio: does high expression go with better or worse survival |
 
-Shown are all `r nrow(genes)` genes of the four lists, each once. `not
-classified` collects `not testable` and `other` (section *Interaction*);
-`no survival data` are the genes missing from the microarray cohort.
+The first two axes show all `r nrow(dplyr::distinct(lists_full, Ensembl))`
+genes of the four full lists, each once. The CUT&RUN axis splits them; only
+the genes with a peak are followed further - they are the gene set of all
+other figures. HIF target is taken from the full lists, so a gene on both full
+lists counts as `HIF1A+HIF2A` here even if only one list keeps it after the
+filter. `not classified` collects `not testable` and `other` (section
+*Interaction*); `no data` on the survival axis are the genes missing from the
+microarray cohort. Protective genes are marked green, harmful ones red.
 
-```{r fig0, fig.width=11, fig.height=7.5, dpi=300, cap="Figure 0. The three data sets, gene by gene"}
+```{r fig0, fig.width=12, fig.height=7.5, dpi=300, cap="Figure 0. The data sets, gene by gene"}
 
-ov <- genes %>%
-  dplyr::mutate(
-    int4 = factor(ifelse(int_group %in% c("Kelly-specific", "shared"),
-                         as.character(int_group), "not classified"),
-                  levels = c("Kelly-specific", "shared", "not classified")),
-    prog = factor(dplyr::case_when(is.na(HR)                 ~ "no survival data",
-                                   HR_risk == "protective"   ~ "protective",
-                                   HR_risk == "adverse"      ~ "harmful",
-                                   TRUE                      ~ "ns"),
-                  levels = c("protective", "ns", "harmful", "no survival data"))) %>%
-  dplyr::count(hif, dir, int4, prog)
+ov_genes <- lists_full %>%
+  dplyr::group_by(Ensembl) %>%
+  dplyr::summarise(hif = ifelse(dplyr::n() > 1, "HIF1A+HIF2A", hif[1]), dir = dir[1], .groups = "drop") %>%
+  dplyr::mutate(hif = factor(hif, levels = hif_levels),
+                dir = factor(dir, levels = c("up", "down")),
+                # "no peak" first, so it stacks on top and the kept genes continue at the bottom
+                cr  = factor(ifelse(Ensembl %in% genes$Ensembl, "HIF1B peak", "no peak"),
+                             levels = c("no peak", "HIF1B peak"))) %>%
+  dplyr::left_join(genes %>% dplyr::transmute(
+    Ensembl,
+    int4 = factor(ifelse(int_group %in% c("Kelly-specific", "shared"), as.character(int_group),
+                         "not classified"), levels = c("Kelly-specific", "shared", "not classified")),
+    prog = factor(dplyr::case_when(is.na(HR)               ~ "no data",
+                                   HR_risk == "protective" ~ "protective",
+                                   HR_risk == "adverse"    ~ "harmful",
+                                   TRUE                    ~ "ns"),
+                  levels = c("protective", "ns", "harmful", "no data"))), by = "Ensembl")
+
+ov_axes <- c(dir = "hypoxic response", hif = "HIF target", cr = "CUT&RUN",
+             int4 = "cell line context", prog = "survival")
+if (!use_cutrun) ov_axes <- ov_axes[names(ov_axes) != "cr"]
+ov <- ov_genes %>% dplyr::count(dplyr::across(dplyr::all_of(names(ov_axes)))) %>%
+  dplyr::mutate(id = dplyr::row_number())
+# Long ("lodes") form: one row per gene group and axis. Genes without a peak
+# get no lodes after the CUT&RUN axis, so their ribbons end there.
+cr_pos <- match("cr", names(ov_axes))
+ov_lodes <- ggalluvial::to_lodes_form(ov, axes = names(ov_axes), key = "axis",
+                                      value = "stratum", id = "id") %>%
+  dplyr::left_join(ov %>% dplyr::select(id, hif_fill = hif, cr_all = dplyr::any_of("cr")), by = "id") %>%
+  dplyr::mutate(pos = as.integer(axis),
+                # survival strata coloured: protective green, harmful red
+                s_fill = dplyr::case_when(stratum == "protective" ~ "s_protective",
+                                          stratum == "harmful"    ~ "s_harmful",
+                                          TRUE                    ~ "s_other")) %>%
+  dplyr::filter(is.na(cr_pos) | !(cr_all %in% "no peak" & pos > cr_pos))
 
 n_tot <- sum(ov$n)
-# Data set bar on top: axes 1-2 are the Kelly RNA-seq, axis 3 the baseline
-# lines, axis 4 the tumour cohort.
-ds <- tibble(xmin = c(0.6, 2.6, 3.6), xmax = c(2.4, 3.4, 4.4),
-             lab = c("Kelly RNA-seq (WT + HIF1A / HIF2A / ARNT KO)",
-                     "SK-N-AS / SH-SY5Y", "Primary tumour microarray"),
-             fill = c("#B57BB5", "#5F7A8F", "#C03A3E"))
+n_out <- if (use_cutrun) sum(ov$n[ov$cr == "no peak"]) else 0
+# Data set bar on top, one block per data set
+ds <- if (use_cutrun) {
+  tibble(xmin = c(0.6, 2.6, 3.6, 4.6), xmax = c(2.4, 3.4, 4.4, 5.4),
+         lab = c("Kelly RNA-seq (WT + HIF1A / HIF2A / ARNT KO)", "CUT&RUN HIF1B",
+                 "SK-N-AS / SH-SY5Y", "Tumour microarray"),
+         fill = c("#B57BB5", "#6A51A3", "#5F7A8F", "#C03A3E"))
+} else {
+  tibble(xmin = c(0.6, 2.6, 3.6), xmax = c(2.4, 3.4, 4.4),
+         lab = c("Kelly RNA-seq (WT + HIF1A / HIF2A / ARNT KO)", "SK-N-AS / SH-SY5Y",
+                 "Primary tumour microarray"),
+         fill = c("#B57BB5", "#5F7A8F", "#C03A3E"))
+}
 
-ggplot(ov, aes(y = n, axis1 = hif, axis2 = dir, axis3 = int4, axis4 = prog)) +
+ggplot(ov_lodes, aes(x = pos, stratum = stratum, alluvium = id, y = n)) +
   # geom_flow (not geom_alluvium): ribbons are merged at every axis, so the
   # picture stays readable; the colour still carries the HIF target across.
-  ggalluvial::geom_flow(aes(fill = hif), width = 0.3, alpha = 0.55,
+  ggalluvial::geom_flow(aes(fill = hif_fill), width = 0.3, alpha = 0.55,
                         curve_type = "sigmoid", aes.bind = "flows", decreasing = NA) +
-  ggalluvial::geom_stratum(width = 0.3, fill = "grey97", colour = "grey45",
+  ggalluvial::geom_stratum(aes(fill = s_fill), width = 0.3, colour = "grey45",
                            linewidth = 0.3, decreasing = NA) +
-  # thin strata get a one-line label, so it does not spill out of the box
-  geom_text(stat = ggalluvial::StatStratum, decreasing = NA, size = 3.1, lineheight = 0.95,
-            aes(label = ifelse(after_stat(count) / n_tot > 0.07,
-                               paste0(after_stat(stratum), "\n", after_stat(count)),
-                               paste0(after_stat(stratum), "  ", after_stat(count))))) +
+  # name and count on two lines, so the label stays inside the box
+  geom_text(stat = ggalluvial::StatStratum, decreasing = NA, size = 3.1, lineheight = 0.85,
+            aes(label = paste0(after_stat(stratum), "\n", after_stat(count)),
+                fontface = ifelse(after_stat(stratum) %in% c("protective", "harmful"), "bold", "plain"))) +
+  { if (use_cutrun) annotate("text", x = cr_pos + 0.3, y = n_tot - n_out / 2, hjust = 0, size = 3.6,
+                             colour = "grey35", fontface = "italic",
+                             label = paste0(n_out, " genes without a HIF1B peak\nwithin 100 kb ",
+                                            "are not followed further")) } +
   geom_rect(data = ds, inherit.aes = FALSE,
             aes(xmin = xmin, xmax = xmax, ymin = n_tot * 1.05, ymax = n_tot * 1.13, fill = lab),
             show.legend = FALSE) +
   geom_text(data = ds, inherit.aes = FALSE, aes(x = (xmin + xmax) / 2, y = n_tot * 1.09, label = lab),
-            colour = "white", fontface = "bold", size = 3.2) +
-  scale_fill_manual(values = c(hif_cols, setNames(ds$fill, ds$lab)),
+            colour = "white", fontface = "bold", size = 3.1) +
+  scale_fill_manual(values = c(hif_cols, setNames(ds$fill, ds$lab),
+                               s_protective = "#A8D5B5", s_harmful = "#F0A9A9", s_other = "grey97"),
                     breaks = names(hif_cols), name = "HIF target") +
-  scale_x_continuous(breaks = 1:4, expand = expansion(mult = 0.06),
-                     labels = c("HIF target", "hypoxic response", "cell line context", "survival")) +
+  scale_x_continuous(breaks = seq_along(ov_axes), labels = unname(ov_axes),
+                     expand = expansion(mult = 0.05)) +
   scale_y_continuous(expand = expansion(mult = c(0.01, 0.02))) +
   coord_cartesian(clip = "off") +
-  labs(title = "Every HIF-regulated gene through the three data sets",
-       subtitle = paste0(n_tot, " genes from the four HIF lists; ribbon width = number of genes, ",
-                         "colour = HIF target"),
+  labs(title = "Every HIF-regulated gene through the data sets",
+       subtitle = paste0(n_tot, " genes from the four HIF lists",
+                         if (use_cutrun) paste0(", ", n_tot - n_out, " of them with a HIF1B CUT&RUN peak"),
+                         "; ribbon width = number of genes, colour = HIF target"),
        x = NULL, y = NULL) +
   theme_minimal(base_size = 12) +
   theme(panel.grid = element_blank(), axis.text.y = element_blank(),
@@ -404,7 +483,9 @@ log2 Hx vs Nx (Hx samples only, every line centered on its own normoxia), rows
 grouped by the interaction groups (section *Interaction*), top to bottom:
 **Kelly-specific**, **shared** (Kelly stronger included) and
 **SK/SH-specific**; `not testable` and `other` are left out. No HR strip, no
-primary tumours. Two variants, grouped by the cutoff groups and by HIF list,
+primary tumours. The SK/SH-specific genes are searched in the whole
+transcriptome; the CUT&RUN filter applies to the list genes only, as there is
+no HIF1B CUT&RUN for SK-N-AS and SH-SY5Y. Two variants, grouped by the cutoff groups and by HIF list,
 are in the appendix.
 
 **Row order.** Within each group the rows are split into *clusters* by
@@ -428,8 +509,10 @@ scale. Counts of SK-N-AS / SH-SY5Y and of the Kelly lines come from two DESeq2
 data sets, each normalized on its own (median of ratios); the levels are
 comparable in order of magnitude, not exactly.
 
-**Gene set.** At most 1000 rows, taken from every group (and HIF list and
-direction) in proportion to its size: list genes by candidate score,
+**Gene set.** At most 1000 rows. With the CUT&RUN-filtered lists every list
+gene is shown and the remaining rows are filled with the best SK/SH-specific
+genes. With the full lists every group (and HIF list and direction) is cut to
+its share of the 1000: list genes by candidate score,
 SK/SH-specific genes by the line score (percentile ranks of |log2FC| and
 baseMean in the responding line and of the popularity, 1/3 each; no KO term -
 there are no SK-N-AS / SH-SY5Y KOs). Their HIF strip is grey: they are on no
@@ -782,7 +865,10 @@ hx_pair <- function(..., widths = NULL) {
 
 ```{r int_setup}
 
-int_hm_levels <- c("Kelly-specific", "shared", "SK/SH-specific")
+# SK/SH-specific genes come from the whole transcriptome (no CUT&RUN there);
+# set FALSE to show the list genes only.
+hm_with_sksh  <- TRUE
+int_hm_levels <- c("Kelly-specific", "shared", if (hm_with_sksh) "SK/SH-specific")
 int_cols <- c(shared = "#969696", `Kelly-specific` = unname(line_cols["Kelly"]),
               `SK/SH-specific` = "#5F7A8F")
 
@@ -792,15 +878,23 @@ int_all <- dplyr::bind_rows(
   genes %>% dplyr::filter(int_group %in% int_hm_levels) %>%
     dplyr::transmute(Ensembl, label, dir, score, int_group = as.character(int_group),
                      hif_lab = as.character(hif)),
-  sksh_spec %>% dplyr::transmute(Ensembl, label, dir, score, int_group = "SK/SH-specific",
-                                 hif_lab = "no HIF list")) %>%
+  if (hm_with_sksh) sksh_spec %>% dplyr::transmute(Ensembl, label, dir, score, int_group = "SK/SH-specific",
+                                                   hif_lab = "no HIF list")) %>%
   dplyr::filter(Ensembl %in% rownames(hm$mat))
 
 n_int <- min(1000, nrow(int_all))
-int_set <- int_all %>%
+# CUT&RUN lists: every list gene, then the best SK/SH-specific genes up to
+# n_int rows (split over up / down in proportion). Full lists: every group
+# (HIF list, direction) cut down to its share of n_int.
+take_share <- function(d, n) d %>%
   dplyr::group_by(int_group, hif_lab, dir) %>%
-  dplyr::filter(rank(-score, ties.method = "first") <= round(dplyr::n() * n_int / nrow(int_all))) %>%
-  dplyr::ungroup() %>%
+  dplyr::filter(rank(-score, ties.method = "first") <= round(dplyr::n() * n / nrow(d))) %>%
+  dplyr::ungroup()
+int_set <- if (use_cutrun) {
+  is_ss <- int_all$int_group == "SK/SH-specific"
+  dplyr::bind_rows(int_all[!is_ss, ], take_share(int_all[is_ss, ], max(0, n_int - sum(!is_ss))))
+} else take_share(int_all, n_int)
+int_set <- int_set %>%
   # pick_typical() and the examples work on `pattern`
   dplyr::mutate(pattern = factor(int_group, levels = int_hm_levels))
 
@@ -818,7 +912,7 @@ tab(int_set %>% dplyr::count(pattern, dir) %>%
     paste0("Heatmap genes (", nrow(int_set), ") by interaction group and direction"))
 ```
 
-```{r fig1_int, fig.width=15.5, fig.height=13, cap="Figure 1. Kelly-specific, shared and SK/SH-specific hypoxia response"}
+```{r fig1_int, fig.width=15.5, fig.height=13, cap="Figure 1. Hypoxic response in Kelly vs SK-N-AS / SH-SY5Y"}
 hx_heatmap(int_set$Ensembl, split_int, int_hm_levels, int_cols, int_top50,
            examples = int_examples, set = int_set,
            title = hm_title, subtitle = paste0(nrow(int_set), " genes by interaction Kelly vs SK-N-AS / SH-SY5Y (log2 Hx vs Nx)"))
@@ -846,8 +940,9 @@ panels per variant:
   a laxer background, because unexpressed genes are rarely prognostic. The line
   is no significance threshold: a bar beyond it can still be chance in a small
   group. A star marks a share that differs from the background (binomial test
-  per side, p < 0.01; with several hundred genes per group almost every
-  deviation passes p < 0.05), in both directions: beyond the line enriched, short of
+  per side, p < 0.01; with a hundred and more genes per group almost every
+  deviation passes p < 0.05 - HIF1A down is the exception, with only a handful
+  of genes), in both directions: beyond the line enriched, short of
   it depleted. The table also gives the Fisher test of harmful vs protective
   against the background (`p_vs_bg`).
 
@@ -868,9 +963,10 @@ tab(dplyr::bind_rows(bg_row(bg, "baseMean Kelly >= 10 or on a list (used)"),
     "Background for panel C: genes with survival data")
 ```
 
-Two variants: (1) four groups, genes on two lists counted in both, (2)
-`HIF1A+HIF2A` as its own group. How HIF, risk and responding lines go
-together is shown in Figure 3 rather than by a third colour code here.
+Four groups, one per HIF list; genes on two lists count in both. A variant
+with `HIF1A+HIF2A` as a group of its own was dropped: with so few genes it
+added nothing. How HIF, risk and cell line context go together is shown in
+Figure 3 rather than by a third colour code here.
 
 ```{r fig2_setup}
 
@@ -1029,12 +1125,10 @@ risk_bars <- function(s, row, facet = NULL) {
 }
 ```
 
-## Variant 1: four groups
-
 Genes on two lists count in both groups in B and C (and in the corner counts
 of A, so the numbers match C); in A they are drawn once, in purple.
 
-```{r fig2_v1, fig.width=22, fig.height=7, cap="Figure 2, variant 1. Four groups"}
+```{r fig2_v1, fig.width=22, fig.height=7, cap="Figure 2. Survival association of the HIF-regulated genes"}
 s1 <- risk_stats(g_hr4, group)
 cnt4 <- g_hr4 %>% dplyr::mutate(hif4 = factor(sub(" .*", "", group), levels = hif_levels))
 quad_plot(g_hr, "hif", hif_cols, count_by = "hif4", count_data = cnt4) +
@@ -1047,24 +1141,7 @@ quad_plot(g_hr, "hif", hif_cols, count_by = "hif4", count_data = cnt4) +
 ```
 
 ```{r fig2_v1_tab, echo=FALSE}
-tab(stats_tab(s1), "Variant 1: protective vs harmful per group (p_binom: within the group; p_vs_bg: Fisher vs all genes with HR)")
-```
-
-## Variant 2: HIF1A+HIF2A as its own group
-
-```{r fig2_v2, fig.width=22, fig.height=7, cap="Figure 2, variant 2. Six groups, HIF1A+HIF2A separate"}
-s2 <- risk_stats(g_hr, grp6)
-quad_plot(g_hr, "hif", hif_cols) +
-  waterfall(g_hr, "grp6", ncol = 3) +
-  risk_bars(s2, "grp6") +
-  plot_layout(widths = c(8, 9, 6)) +
-  plot_annotation(title = fig2_title,
-                  subtitle = "Six groups, HIF1A+HIF2A separate; hazard ratio from the high-risk microarray cohort",
-                  theme = fig_title_theme)
-```
-
-```{r fig2_v2_tab, echo=FALSE}
-tab(stats_tab(s2), "Variant 2: protective vs harmful per group")
+tab(stats_tab(s1), "Protective vs harmful per group (p_binom: within the group; p_vs_bg: Fisher vs all genes with HR)")
 ```
 
 # Figure 3: UMAP
@@ -1188,16 +1265,21 @@ tab(ud %>%
 # Figure 4: Gene clusters
 
 The Leiden clusters of Figure 3, each introduced by what it does and what it
-means clinically. Clusters 1 and 6 lie next to each other in the UMAP and
-enrich for the same programs, so they are shown as one block; clusters 4, 5
-and 7 carry no clear program and are in the appendix. Per block:
+means clinically. Four blocks, which line up with the clinical reading of
+Figure 5: clusters 1 and 4 together (both induced by HIF2A and leaning
+protective), cluster 2 (the classic HIF1A response), cluster 5 (induced by
+HIF2A, leaning harmful) and cluster 6 (repressed, harmful). Clusters 3 and 7
+carry no clear survival signal and are in the appendix. (For the full lists the
+blocks were 1 + 6, 2, 3 and 8; switch `use_cutrun`.) Per block:
 
 - **Hallmark heading**: the best MSigDB hallmark sets (50 curated programs) -
   a coarse but interpretable name for the cluster.
 - **UMAP zoom**: the cluster in colour on all genes in grey.
 - **response vs risk**: the scatter of Figure 2A with only the cluster's genes
   (colour = HIF target, grey = HR not significant, shape = interaction group).
-  Axes are the same in every block (97.5% of all genes fit); genes outside sit
+  Axes are the same in every block (x -2 to 2.5, y -4 to 10;
+  `r round(100 * mean(ud$log2HR >= -2 & ud$log2HR <= 2.5 & ud$log2FC >= -4 & ud$log2FC <= 10), 1)`%
+  of all genes fit); genes outside sit
   on the border with a small arrow.
 - **fingerprint**: four tracks summarising the cluster - direction of the
   hypoxic response, hazard ratio (median and interquartile range), HIF target
@@ -1213,9 +1295,17 @@ sqlite, joined to Ensembl IDs; term names from GO.db. Hallmark sets are the
 MSigDB gene symbol GMT, matched on symbols. Both cached in `cache/`.
 
 ```{r fig4_go}
-# Blocks of Figure 4: 1 and 6 together, the rest of the clusters on their own.
-f4_main <- list(`1 + 6` = c("1", "6"), `2` = "2", `3` = "3", `8` = "8")
-f4_app  <- list(`4` = "4", `5` = "5", `7` = "7")
+# Blocks of Figure 4. The selection belongs to one clustering (seeded, so
+# stable as long as the gene set does not change).
+# CUT&RUN lists: 1 and 4 together (both HIF2A up, protective-leaning), 2, 5
+# and 6; 3 and 7 in the appendix. Full lists: 1 and 6 together, 2, 3, 8.
+if (use_cutrun) {
+  f4_main <- list(`1 + 4` = c("1", "4"), `2` = "2", `5` = "5", `6` = "6")
+  f4_app  <- list(`3` = "3", `7` = "7")
+} else {
+  f4_main <- list(`1 + 6` = c("1", "6"), `2` = "2", `3` = "3", `8` = "8")
+  f4_app  <- list(`4` = "4", `5` = "5", `7` = "7")
+}
 f4_groups <- c(f4_main, f4_app)
 cl_sets <- lapply(f4_groups, function(k) ud$Ensembl[ud$cluster %in% k])
 go_univ <- bg$Ensembl
@@ -1262,6 +1352,7 @@ if (is.null(enr) || !identical(enr$sets, cl_sets) || !identical(enr$univ, go_uni
 # Greedy redundancy filter: walk down by p, keep a term only if it shares
 # at most half of its genes (Jaccard) with every term kept so far.
 go_top <- function(r, n = 5, jac = 0.5) {
+  if (!nrow(r)) return(tibble())
   r <- r %>% dplyr::filter(Count >= 3, pvalue < 0.01) %>% dplyr::arrange(pvalue)
   keep <- integer(0); sets <- strsplit(r$geneID, "/")
   for (i in seq_len(nrow(r))) {
@@ -1272,8 +1363,13 @@ go_top <- function(r, n = 5, jac = 0.5) {
   r[keep, ]
 }
 go_sel   <- purrr::imap_dfr(enr$go, ~ go_top(.x) %>% dplyr::mutate(block = .y))
-hall_sel <- purrr::imap_dfr(enr$hall, ~ .x %>% dplyr::filter(p.adjust < 0.05) %>%
+hall_sel <- purrr::imap_dfr(enr$hall, ~ if (!nrow(.x)) tibble() else .x %>% dplyr::filter(p.adjust < 0.05) %>%
                               dplyr::arrange(pvalue) %>% head(3) %>% dplyr::mutate(block = .y))
+# blocks without any term leave no rows; keep the columns the plots filter on
+if (!nrow(go_sel))   go_sel   <- tibble(block = character(), Description = character(), Count = integer(),
+                                        pvalue = numeric(), p.adjust = numeric())
+if (!nrow(hall_sel)) hall_sel <- tibble(block = character(), ID = character(), Count = integer(),
+                                        pvalue = numeric(), p.adjust = numeric())
 
 # Hallmark names read as prose; keep the acronyms upper case.
 acr <- c("TNFA","NFKB","MYC","E2F","G2M","IL2","IL6","STAT5","STAT3","JAK","KRAS","MTORC1",
@@ -1463,7 +1559,7 @@ show_a4 <- function(p, name) {
 ```
 
 ```{r fig4, fig.width=8.27, fig.height=11.69, dpi=300, cap="Figure 4. The gene clusters of the hypoxic response"}
-show_a4(fig4_plot(names(f4_main), "1 + 6") +
+show_a4(fig4_plot(names(f4_main), names(f4_main)[1]) +
           f4_title(paste0("Leiden clusters of Figure 3: hallmark programs, location in the UMAP, ",
                           "response vs survival risk (top 5 candidates named),\ncluster fingerprint ",
                           "and GO biological processes (light bars: padj >= 0.05)")),
@@ -1485,7 +1581,7 @@ down, and **adverse** the other way round:
 | gene is repressed (down list) | adverse | beneficial |
 
 Genes without a survival association (`ns`) are left out of the count. As in
-Figure 2, variant 1: a gene on two lists counts in both.
+Figure 2: a gene on two lists counts in both.
 
 **This is a correlation argument, not a causal one.** The hazard ratio comes
 from expression differences between tumours, so it measures how a gene behaves
@@ -1720,13 +1816,13 @@ tab(as.data.frame.matrix(table(genes$pattern, droplevels(genes$int_group))) %>%
 
 ## Figure 4: the remaining clusters
 
-Clusters 4, 5 and 7 carry no clear program - only cluster 4 reaches
-padj < 0.05 for a single hallmark set (coagulation) - so they are not in
-Figure 4. Same layout.
+The clusters not in Figure 4 (CUT&RUN lists: 3 and 7; full lists: 4, 5 and
+7). Same layout.
 
-```{r fig4_rest, fig.width=8.27, fig.height=8.8, dpi=300, cap="Figure 4, appendix: clusters without a clear program"}
-show_a4(fig4_plot(names(f4_app), "4") +
-          f4_title("Clusters 4, 5 and 7: no or only weak hallmark enrichment"),
+```{r fig4_rest, eval=length(f4_app) > 0, fig.width=8.27, fig.height=8.8, dpi=300, cap="Figure 4, appendix: clusters without a clear program"}
+# empty for the CUT&RUN lists until the clusters are chosen
+if (length(f4_app)) show_a4(fig4_plot(names(f4_app), "4") +
+          f4_title(paste("Clusters", paste(names(f4_app), collapse = ", "), "- not in Figure 4")),
         "fig4_rest")
 ```
 
