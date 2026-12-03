@@ -9,6 +9,9 @@ Manuscript figures: HIF1A / HIF2A regulated genes
 - [Figure 1: Hypoxia response in Kelly vs SK-N-AS /
   SH-SY5Y](#figure-1-hypoxia-response-in-kelly-vs-sk-n-as--sh-sy5y)
 - [Figure 2: Protective or harmful?](#figure-2-protective-or-harmful)
+  - [Variant A + B: waterfall](#variant-a--b-waterfall)
+  - [Variant A + C: shares against the
+    background](#variant-a--c-shares-against-the-background)
 - [Figure 3: UMAP](#figure-3-umap)
 - [Figure 4: Gene clusters](#figure-4-gene-clusters)
 - [Figure 5: The clinical reading](#figure-5-the-clinical-reading)
@@ -460,8 +463,8 @@ target is taken from the full lists, so a gene on both full lists counts
 as `HIF1A+HIF2A` here even if only one list keeps it after the filter.
 `not classified` collects `not testable` and `other` (section
 *Interaction*); `no data` on the survival axis are the genes missing
-from the microarray cohort. Protective genes are marked green, harmful
-ones red.
+from the microarray cohort. Marked: the genes kept by the CUT&RUN filter
+(blue), protective (green) and harmful genes (red).
 
 <details>
 
@@ -504,6 +507,7 @@ ov_lodes <- ggalluvial::to_lodes_form(ov, axes = names(ov_axes), key = "axis",
                 # survival strata coloured: protective green, harmful red
                 s_fill = dplyr::case_when(stratum == "protective" ~ "s_protective",
                                           stratum == "harmful"    ~ "s_harmful",
+                                          stratum == "HIF1B peak" ~ "s_peak",
                                           TRUE                    ~ "s_other")) %>%
   dplyr::filter(is.na(cr_pos) | !(cr_all %in% "no peak" & pos > cr_pos))
 
@@ -532,7 +536,8 @@ ggplot(ov_lodes, aes(x = pos, stratum = stratum, alluvium = id, y = n)) +
   # name and count on two lines, so the label stays inside the box
   geom_text(stat = ggalluvial::StatStratum, decreasing = NA, size = 3.1, lineheight = 0.85,
             aes(label = paste0(after_stat(stratum), "\n", after_stat(count)),
-                fontface = ifelse(after_stat(stratum) %in% c("protective", "harmful"), "bold", "plain"))) +
+                fontface = ifelse(after_stat(stratum) %in% c("protective", "harmful", "HIF1B peak"),
+                                  "bold", "plain"))) +
   { if (use_cutrun) annotate("text", x = cr_pos + 0.3, y = n_tot - n_out / 2, hjust = 0, size = 3.6,
                              colour = "grey35", fontface = "italic",
                              label = paste0(n_out, " genes without a HIF1B peak\nwithin 100 kb ",
@@ -543,7 +548,8 @@ ggplot(ov_lodes, aes(x = pos, stratum = stratum, alluvium = id, y = n)) +
   geom_text(data = ds, inherit.aes = FALSE, aes(x = (xmin + xmax) / 2, y = n_tot * 1.09, label = lab),
             colour = "white", fontface = "bold", size = 3.1) +
   scale_fill_manual(values = c(hif_cols, setNames(ds$fill, ds$lab),
-                               s_protective = "#A8D5B5", s_harmful = "#F0A9A9", s_other = "grey97"),
+                               s_protective = "#A8D5B5", s_harmful = "#F0A9A9", s_peak = "#B9D3EE",
+                               s_other = "grey97"),
                     breaks = names(hif_cols), name = "HIF target") +
   scale_x_continuous(breaks = seq_along(ov_axes), labels = unname(ov_axes),
                      expand = expansion(mult = 0.05)) +
@@ -1003,7 +1009,8 @@ Code
 # set FALSE to show the list genes only.
 hm_with_sksh  <- TRUE
 int_hm_levels <- c("Kelly-specific", "shared", if (hm_with_sksh) "SK/SH-specific")
-int_cols <- c(shared = "#969696", `Kelly-specific` = unname(line_cols["Kelly"]),
+# shared in orange: grey was too close to Kelly's purple in the small UMAP points
+int_cols <- c(shared = "#E69F00", `Kelly-specific` = unname(line_cols["Kelly"]),
               `SK/SH-specific` = "#5F7A8F")
 
 sksh_spec$score <- line_score(sksh_spec)
@@ -1087,23 +1094,35 @@ panels per variant:
   0.05), HIF1A drawn on top. The numbers in the corners count protective
   / harmful genes per quadrant; named are the 5 genes with the most
   extreme HR per quadrant.
+
 - **B** - waterfall: every gene of a group as one bar, sorted by HR.
-- **C** - share of protective and harmful genes per group. The dashed
-  lines are the background (table below): the share of protective and
-  harmful genes among all genes with survival data that are **expressed
-  in Kelly**: baseMean ≥ 10 in Kelly (the count filter of the
-  interaction model), or on one of the four lists (some list genes are
-  induced from almost nothing, e.g. EPO, and must stay in their own
-  background). This is what a random gene set of Kelly-expressed genes
-  would show; all array genes would be a laxer background, because
-  unexpressed genes are rarely prognostic. The line is no significance
-  threshold: a bar beyond it can still be chance in a small group. A
-  star marks a share that differs from the background (binomial test per
-  side, p \< 0.01; with a hundred and more genes per group almost every
-  deviation passes p \< 0.05 - HIF1A down is the exception, with only a
-  handful of genes), in both directions: beyond the line enriched, short
-  of it depleted. The table also gives the Fisher test of harmful vs
-  protective against the background (`p_vs_bg`).
+
+- **C** - share of protective and harmful genes per group.
+
+- B and C are alternatives; both are drawn below, each next to A.
+
+- **Panel C in detail.** The dashed lines are the background (table
+  below): the share of protective and harmful genes among all genes with
+  survival data that are **expressed in Kelly**: baseMean ≥ 10 in Kelly
+  (the count filter of the interaction model), or on one of the four
+  lists (some list genes are induced from almost nothing, e.g. EPO, and
+  must stay in their own background). This is what a random gene set of
+  Kelly-expressed genes would show; all array genes would be a laxer
+  background, because unexpressed genes are rarely prognostic. The line
+  is no significance threshold: a bar beyond it can still be chance in a
+  small group.
+
+  **Two questions, two tests.** (1) *Are prognostic genes depleted or
+  enriched?* Each side on its own: observed count against N x background
+  share (binomial test, `p_prot_bg`, `p_harm_bg`). The expectation is
+  scaled to the group size; HIF1A up is significant here because *both*
+  sides are short of the background - its genes are less often
+  prognostic at all. (2) *Is the split between protective and harmful
+  shifted?* Among the prognostic genes of the group only, the harmful
+  share against the background’s (`p_split`, binomial test; the Fisher
+  test `p_vs_bg` asks the same). **The star in C answers question 2**
+  (p_split \< 0.01), placed on the side the split leans to. Question 1
+  is in the table.
 
 <details>
 
@@ -1186,13 +1205,17 @@ risk_stats <- function(d, ...) {
                                                  bg_n["prot"] - protective), 2))$p.value,
                   # each side on its own: is the share different from the background line?
                   p_prot_bg = binom.test(protective, N, bg_prot / 100)$p.value,
-                  p_harm_bg = binom.test(harmful, N, bg_harm / 100)$p.value) %>%
+                  p_harm_bg = binom.test(harmful, N, bg_harm / 100)$p.value,
+                  # among the prognostic genes only: is the split shifted?
+                  harm_share = if (protective + harmful > 0) 100 * harmful / (protective + harmful) else NA,
+                  p_split = if (protective + harmful > 0)
+                    binom.test(harmful, protective + harmful, bg_harm / (bg_harm + bg_prot))$p.value else NA) %>%
     dplyr::ungroup()
 }
 stats_tab <- function(s) {
-  s %>% dplyr::mutate(dplyr::across(c(pct_prot, pct_harm), ~sprintf("%.1f%%", .x)),
+  s %>% dplyr::mutate(dplyr::across(c(pct_prot, pct_harm, harm_share), ~sprintf("%.1f%%", .x)),
                       OR_harm = round(OR_harm, 2),
-                      dplyr::across(c(p_binom, p_vs_bg, p_prot_bg, p_harm_bg), ~sprintf("%.1e", .x)))
+                      dplyr::across(c(p_binom, p_vs_bg, p_prot_bg, p_harm_bg, p_split), ~sprintf("%.1e", .x)))
 }
 
 # A: quadrant plot. Points coloured by HIF (`colour`), ns genes grey; HIF1A
@@ -1272,8 +1295,10 @@ waterfall <- function(d, facet, ncol = 2) {
 }
 
 # C: diverging bars, protective left, harmful right, background dashed.
-# Star: share differs from the background (binomial test per side, p < 0.01).
-stars <- function(p) ifelse(p < 0.01, "*", "")
+# Star: the protective / harmful split differs from the background's
+# (p_split < 0.01), on the side it leans to.
+stars <- function(p) ifelse(!is.na(p) & p < 0.01, "*", "")
+bg_harm_share <- 100 * bg_harm / (bg_harm + bg_prot)
 risk_bars <- function(s, row, facet = NULL) {
   b <- s %>%
     tidyr::pivot_longer(c(pct_prot, pct_harm), names_to = "side", values_to = "pct") %>%
@@ -1281,7 +1306,8 @@ risk_bars <- function(s, row, facet = NULL) {
                                 levels = c("protective", "harmful")),
                   x = ifelse(side == "protective", -pct, pct),
                   n = ifelse(side == "protective", protective, harmful),
-                  sig = stars(ifelse(side == "protective", p_prot_bg, p_harm_bg)),
+                  lean = ifelse(harm_share > bg_harm_share, "harmful", "protective"),
+                  sig = ifelse(side == lean, stars(p_split), ""),
                   lab = ifelse(side == "protective", paste0(sig, " ", n), paste0(n, " ", sig)),
                   row = forcats::fct_rev(.data[[row]]))
   p <- ggplot(b, aes(x, row, fill = side)) +
@@ -1309,9 +1335,10 @@ risk_bars <- function(s, row, facet = NULL) {
 
 </details>
 
-Genes on two lists count in both groups in B and C (and in the corner
-counts of A, so the numbers match C); in A they are drawn once, in
-purple.
+Genes on two lists count in both groups in B and C. In A every gene is
+drawn and counted once, so the genes on both lists appear as
+`HIF1A+HIF2A` (purple points and numbers); the corner counts of A
+therefore differ slightly from C.
 
 <details>
 
@@ -1322,31 +1349,67 @@ Code
 
 ``` r
 s1 <- risk_stats(g_hr4, group)
-cnt4 <- g_hr4 %>% dplyr::mutate(hif4 = factor(sub(" .*", "", group), levels = hif_levels))
-quad_plot(g_hr, "hif", hif_cols, count_by = "hif4", count_data = cnt4) +
-  waterfall(g_hr4, "group") +
-  risk_bars(s1, "group") +
-  plot_layout(widths = c(8, 8, 6)) +
-  plot_annotation(title = fig2_title,
-                  subtitle = "Four HIF lists (genes on two lists counted in both); hazard ratio from the high-risk microarray cohort",
-                  theme = fig_title_theme)
+f2_A <- quad_plot(g_hr, "hif", hif_cols)
+f2_sub <- "Four HIF lists; hazard ratio from the high-risk microarray cohort"
 ```
 
 </details>
 
-**Figure 2. Survival association of the HIF-regulated genes**
+## Variant A + B: waterfall
 
-![](Manuscript_Figures_files/figure-gfm/fig2_v1-1.png)<!-- -->
+<details>
 
-**Protective vs harmful per group (p_binom: within the group; p_vs_bg:
-Fisher vs all genes with HR)**
+<summary>
 
-| group | N | protective | harmful | pct_prot | pct_harm | p_binom | OR_harm | p_vs_bg | p_prot_bg | p_harm_bg |
-|:---|---:|---:|---:|:---|:---|:---|---:|:---|:---|:---|
-| HIF1A up | 121 | 16 | 14 | 13.2% | 11.6% | 8.6e-01 | 0.74 | 4.6e-01 | 1.6e-03 | 3.3e-06 |
-| HIF2A up | 418 | 83 | 43 | 19.9% | 10.3% | 4.6e-04 | 0.43 | 5.3e-06 | 1.3e-02 | 1.2e-21 |
-| HIF1A down | 9 | 2 | 1 | 22.2% | 11.1% | 1.0e+00 | 0.42 | 6.0e-01 | 1.0e+00 | 3.0e-01 |
-| HIF2A down | 116 | 12 | 53 | 10.3% | 45.7% | 2.8e-07 | 3.75 | 7.2e-06 | 9.7e-05 | 3.4e-04 |
+Code
+</summary>
+
+``` r
+f2_A + waterfall(g_hr4, "group") +
+  plot_layout(widths = c(10, 7)) +
+  plot_annotation(title = fig2_title, subtitle = f2_sub, theme = fig_title_theme)
+```
+
+</details>
+
+**Figure 2, variant A + B. Survival association of the HIF-regulated
+genes**
+
+![](Manuscript_Figures_files/figure-gfm/fig2_AB-1.png)<!-- -->
+
+## Variant A + C: shares against the background
+
+<details>
+
+<summary>
+
+Code
+</summary>
+
+``` r
+f2_A + (risk_bars(s1, "group") + labs(title = "B")) +
+  plot_layout(widths = c(10, 6)) +
+  plot_annotation(title = fig2_title, subtitle = f2_sub, theme = fig_title_theme)
+```
+
+</details>
+
+**Figure 2, variant A + C. Survival association of the HIF-regulated
+genes**
+
+![](Manuscript_Figures_files/figure-gfm/fig2_AC-1.png)<!-- -->
+
+**Protective vs harmful per group. p_prot_bg / p_harm_bg: each side
+against N x background share; harm_share / p_split: harmful share among
+the prognostic genes against the background’s (54.3%); p_vs_bg: Fisher
+test of the same; p_binom: harmful vs protective 50:50**
+
+| group | N | protective | harmful | pct_prot | pct_harm | p_binom | OR_harm | p_vs_bg | p_prot_bg | p_harm_bg | harm_share | p_split |
+|:---|---:|---:|---:|:---|:---|:---|---:|:---|:---|:---|:---|:---|
+| HIF1A up | 121 | 16 | 14 | 13.2% | 11.6% | 8.6e-01 | 0.74 | 4.6e-01 | 1.6e-03 | 3.3e-06 | 46.7% | 4.7e-01 |
+| HIF2A up | 418 | 83 | 43 | 19.9% | 10.3% | 4.6e-04 | 0.43 | 5.3e-06 | 1.3e-02 | 1.2e-21 | 34.1% | 6.2e-06 |
+| HIF1A down | 9 | 2 | 1 | 22.2% | 11.1% | 1.0e+00 | 0.42 | 6.0e-01 | 1.0e+00 | 3.0e-01 | 33.3% | 6.0e-01 |
+| HIF2A down | 116 | 12 | 53 | 10.3% | 45.7% | 2.8e-07 | 3.75 | 7.2e-06 | 9.7e-05 | 3.4e-04 | 81.5% | 7.8e-06 |
 
 # Figure 3: UMAP
 
@@ -1425,9 +1488,9 @@ umap_num <- function(col, lim, title, name, low = "#2166AC", high = "#B2182B") {
     ggtitle(title) + umap_theme
 }
 
-# TOP candidates: the highest candidate score per HIF target.
+# TOP candidates: the three highest candidate scores in every cluster.
 top_cand <- ud %>% dplyr::filter(!is.na(label)) %>%
-  dplyr::group_by(hif) %>% dplyr::slice_max(score, n = 8, with_ties = FALSE) %>% dplyr::ungroup()
+  dplyr::group_by(cluster) %>% dplyr::slice_max(score, n = 3, with_ties = FALSE) %>% dplyr::ungroup()
 
 umap_num("kelly", 3, "Hypoxia response in Kelly", "log2 Hx vs Nx") +
   umap_cat("hif", hif_cols, "HIF target") +
@@ -1440,14 +1503,17 @@ umap_num("kelly", 3, "Hypoxia response in Kelly", "log2 Hx vs Nx") +
                 fill = scales::alpha("white", 0.7)) +
      scale_colour_manual(values = cl_cols, guide = "none") +
      ggtitle("Leiden clusters") + umap_theme) +
-  (ggplot(ud %>% dplyr::arrange(score), aes(U1, U2, colour = score)) + geom_point(size = 0.5) +
+  (ggplot(ud %>% dplyr::arrange(baseMean), aes(U1, U2, colour = log10(baseMean + 1))) +
+     geom_point(size = 0.5) +
+     geom_point(data = top_cand, shape = 21, size = 1.8, stroke = 0.5, colour = "grey10", fill = NA) +
      ggrepel::geom_text_repel(data = top_cand, aes(label = label), colour = "grey10", size = 2.7,
-                              fontface = "italic", max.overlaps = Inf, min.segment.length = 0,
-                              segment.size = 0.25, seed = 1) +
-     scale_colour_gradient(low = "grey92", high = "#3F007D", limits = c(0, 1), breaks = c(0, 0.5, 1),
-                           name = "score",
-                           guide = hm_guide) +
-     ggtitle("Candidate score, top 8 per HIF target") + umap_theme) +
+                              fontface = "bold.italic", max.overlaps = Inf, min.segment.length = 0,
+                              segment.size = 0.25, box.padding = 0.35, bg.color = "white",
+                              bg.r = 0.12, seed = 1) +
+     scale_colour_gradient(low = "#F2F0F7", high = "#3F007D", limits = c(0, 4), oob = scales::squish,
+                           breaks = 0:4, labels = c("1", "10", "100", "1k", "10k"),
+                           name = "baseMean", guide = hm_guide) +
+     ggtitle("Expression, top 3 candidates per cluster") + umap_theme) +
   patchwork::plot_layout(nrow = 2, ncol = 3) +
   plot_annotation(title = "Landscape of HIF-regulated genes in neuroblastoma",
                   subtitle = paste0("UMAP of ", nrow(ud), " genes on hypoxic response, HIF dependence, ",
@@ -1688,6 +1754,9 @@ fingerprint <- function(d) {
   hr_lim <- 2                                     # HR track spans 2^-2 .. 2^2
   sh <- 0.17                                      # half track height
   pc  <- function(x) 100 * mean(x)
+  # label of a stacked track: its most frequent category, e.g. "98% down"
+  top_cat <- function(x) { t <- sort(table(as.character(x)), decreasing = TRUE)
+                           sprintf("%.0f%% %s", 100 * t[[1]] / length(x), names(t)[1]) }
   net <- (pc(d$dir == "up") - pc(d$dir == "down")) / 100
   hr  <- pmin(pmax(quantile(d$log2HR, c(.25, .5, .75)) / (2 * hr_lim) + 0.5, 0.01), 0.99)
   stack <- function(v, levs, y) {
@@ -1702,9 +1771,9 @@ fingerprint <- function(d) {
   fills <- c(up = "#C03A3E", down = "#4682C4", hif_cols, int3_cols)
   labs4 <- tibble(y = 4:1,
                   lab = c("hypoxia", "hazard ratio", "HIF target", "Kelly-specific"),
-                  val = c(sprintf("%.0f%% up", pc(d$dir == "up")),
+                  val = c(top_cat(d$dir),
                           sprintf("HR %.2f", 2^median(d$log2HR)),
-                          sprintf("%.0f%% HIF2A", pc(d$hif == "HIF2A")),
+                          top_cat(d$hif),
                           sprintf("%.0f%%", pc(d$int3 == "Kelly-specific"))))
   ggplot() +
     geom_rect(data = tibble(y = 4:1), aes(xmin = 0, xmax = 1, ymin = y - sh, ymax = y + sh),
