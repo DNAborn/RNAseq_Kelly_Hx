@@ -15,6 +15,11 @@ Manuscript figures: HIF1A / HIF2A regulated genes
 - [Figure 3: UMAP](#figure-3-umap)
 - [Figure 4: Gene clusters](#figure-4-gene-clusters)
 - [Figure 5: The clinical reading](#figure-5-the-clinical-reading)
+- [Primary tumours: how hypoxic?](#primary-tumours-how-hypoxic)
+  - [Relative: hypoxia programmes across the
+    tumours](#relative-hypoxia-programmes-across-the-tumours)
+  - [Absolute: between normoxic and hypoxic
+    Kelly?](#absolute-between-normoxic-and-hypoxic-kelly)
 - [TOP candidates](#top-candidates)
 - [Appendix: Figure 1 variants](#appendix-figure-1-variants)
   - [Responding lines (cutoff groups)](#responding-lines-cutoff-groups)
@@ -610,14 +615,20 @@ Kelly’s colour, SK/SH-specific in the baseline lines’ hue); baseMean per
 line, and whether the gene is a hypoxia DEG in that line (padj \< 0.05,
 \|log2FC\| \> 1; up / down / not / no log2FC), from the master table.
 
-**Example genes.** For each cluster with at least 10 genes the most
-typical named gene is shown on the right as normalized counts, Nx
-(light) and Hx (dark) for every line, in the colours of the panel
-headers. A line joins the Nx and Hx medians of every line, coloured by
-that line’s Hx response on the heatmap’s scale. Counts of SK-N-AS /
-SH-SY5Y and of the Kelly lines come from two DESeq2 data sets, each
-normalized on its own (median of ratios); the levels are comparable in
-order of magnitude, not exactly.
+**Example genes.** Six genes, chosen by hand so that Kelly-specific and
+shared genes appear with both HIFs: WT1 (Kelly-specific, induced,
+HIF1A), ARHGEF28 (Kelly-specific, repressed, HIF2A), EPO (shared,
+induced, HIF2A), CA9 (shared, induced, HIF1A), H19 and HIF1A
+(SK/SH-specific, induced and repressed). They were picked from the
+best-ranked genes of their cluster (half typicality, half candidate
+score); a Kelly-specific repressed HIF1A target does not exist after the
+CUT&RUN filter. Examples are always named in the heatmap. Shown on the
+right as normalized counts, Nx (light) and Hx (dark) for every line, in
+the colours of the panel headers. A line joins the Nx and Hx medians of
+every line, coloured by that line’s Hx response on the heatmap’s scale.
+Counts of SK-N-AS / SH-SY5Y and of the Kelly lines come from two DESeq2
+data sets, each normalized on its own (median of ratios); the levels are
+comparable in order of magnitude, not exactly.
 
 **Gene set.** At most 1000 rows. With the CUT&RUN-filtered lists every
 list gene is shown and the remaining rows are filled with the best
@@ -1042,7 +1053,17 @@ int_set <- int_set %>%
 int_set$typical <- typicality(int_set$Ensembl, int_set$pattern)
 
 int_top50 <- pick_typical(int_set, 50)
-int_examples <- pick_examples(int_top50, int_set)
+# Examples, chosen by hand (see text): Kelly-specific and shared with both HIFs,
+# one SK/SH-specific gene per direction.
+int_ex_genes <- c("WT1", "ARHGEF28", "EPO", "CA9", "H19", "HIF1A")
+int_examples <- int_set %>%
+  dplyr::filter(label %in% int_ex_genes) %>%
+  dplyr::distinct(label, .keep_all = TRUE) %>%
+  dplyr::mutate(subtitle = paste0(gsub("\n", " ", gsub("-\n", "-", dplyr::coalesce(
+                                    strip_short[as.character(pattern)], as.character(pattern)))),
+                                  ", ", dir, " - ", hif_lab))
+# every example is named in the heatmap
+int_marks <- dplyr::bind_rows(int_top50, int_examples %>% dplyr::filter(!Ensembl %in% int_top50$Ensembl))
 split_int <- setNames(as.character(int_set$pattern), int_set$Ensembl)
 
 tab(int_set %>% dplyr::count(pattern, dir) %>%
@@ -1071,7 +1092,7 @@ Code
 </summary>
 
 ``` r
-hx_heatmap(int_set$Ensembl, split_int, int_hm_levels, int_cols, int_top50,
+hx_heatmap(int_set$Ensembl, split_int, int_hm_levels, int_cols, int_marks,
            examples = int_examples, set = int_set,
            title = hm_title, subtitle = paste0(nrow(int_set), " genes by interaction Kelly vs SK-N-AS / SH-SY5Y (log2 Hx vs Nx)"))
 ```
@@ -1964,6 +1985,54 @@ HIF lists come from one cell line (Kelly, MYCN-amplified), and a drug
 stabilising a HIF does not reproduce the hypoxic response exactly -
 hypoxia moves much else besides.
 
+Panels: **A** the balance of beneficial and adverse moves per HIF; **B**
+the HIF2A genes with a survival association in their quadrants, the top
+candidates named; **C** one example gene per quadrant of B (highest
+candidate score): normalized counts in all lines - the HIF2A KO shows
+whether the response depends on HIF2A - and overall survival of the
+tumours split at the gene’s median expression. The hallmark programmes
+behind the quadrants are in the table below the figure.
+
+Tumour data for the survival curves in panel C (also used for Figures 6
+and 7): the 478 primary neuroblastomas of the HR cohort, Agilent array,
+best probe per gene, log2 with a floor at 16 (as in the Dive), with MYCN
+status and overall survival (death of disease).
+
+<details>
+
+<summary>
+
+Code
+</summary>
+
+``` r
+# Raw log2 intensities, cached: the 230 MB xlsx is not in git (only needed once).
+tu_l2_file <- file.path(in_dir, "cache", "tumour_log2.rds")
+if (!file.exists(tu_l2_file)) {
+  arr  <- readxl::read_xlsx(file.path(in_dir, "primary_nb_microarra_Counts_4v1.xlsx"))
+  scol <- grep("^X\\d", names(arr), value = TRUE)
+  lg   <- log2(pmax(as.matrix(arr[, scol]), 16))
+  keep <- !is.na(arr$Ensembl) & grepl("^ENSG", arr$Ensembl)
+  best <- tibble(i = which(keep), Ensembl = arr$Ensembl[keep], m = rowMeans(lg[keep, ])) %>%
+    dplyr::group_by(Ensembl) %>% dplyr::slice_max(m, n = 1, with_ties = FALSE)
+  lg <- lg[best$i, ]; rownames(lg) <- best$Ensembl
+  saveRDS(lg, tu_l2_file)
+}
+tu_l2 <- readRDS(tu_l2_file)
+
+tu_meta <- read.csv(file.path(in_dir, "Primary_NB_Microarray_meta", "metadata_nb.csv"),
+                    check.names = FALSE)[, -1]
+names(tu_meta) <- make.names(names(tu_meta))
+tu_meta <- tu_meta %>%
+  dplyr::transmute(sample = paste0("X", Scan_Name),
+                   MYCN = dplyr::case_when(MYCN == "amplified" ~ "amplified",
+                                           grepl("^not amplified", MYCN) ~ "not amplified"),
+                   OS = as.numeric(OS), dead = as.integer(death_of_disease == "deceased")) %>%
+  dplyr::filter(sample %in% colnames(tu_l2))
+```
+
+</details>
+
 <details>
 
 <summary>
@@ -2073,22 +2142,7 @@ pA <- ggplot(bal %>% dplyr::mutate(x = ifelse(effect == "adverse", -n, n)),
   theme(panel.grid.major.y = element_blank(), panel.grid.minor = element_blank(),
         legend.position = "top", axis.text.y = element_text(face = "bold", size = 11))
 
-# B: which hallmark program sits behind each quadrant
-pB <- ggplot(quad_hall %>% dplyr::filter(ID %in% quad_keep) %>%
-               dplyr::mutate(term = nice_term(ID), hif = sub(" .*", "", quad),
-                             q2 = sub(".*\\| ", "", quad)),
-             aes(q2, forcats::fct_rev(factor(term)), size = Count, colour = -log10(p.adjust))) +
-  geom_point() +
-  facet_grid(. ~ hif, scales = "free_x", space = "free_x") +
-  scale_colour_gradient(low = "grey85", high = "#3F007D", name = "-log10 padj") +
-  scale_size_area(max_size = 7, name = "genes") +
-  labs(title = "B", subtitle = "Hallmark programs per quadrant", x = NULL, y = NULL) +
-  theme_minimal(base_size = 11) +
-  theme(panel.grid.major = element_line(linewidth = 0.2), legend.position = "right",
-        legend.box = "vertical", strip.text = element_text(face = "bold", size = 10),
-        axis.text.x = element_text(size = 8.5, angle = 30, hjust = 1))
-
-# C: the HIF2A genes with a survival association; beneficial quadrants green
+# B: the HIF2A genes with a survival association; beneficial quadrants green
 f5c <- f5 %>% dplyr::filter(hif == "HIF2A", effect != "no association")
 cand5 <- f5c %>% dplyr::filter(!is.na(label)) %>%
   dplyr::group_by(dir, risk) %>% dplyr::slice_max(score, n = 6, with_ties = FALSE) %>% dplyr::ungroup()
@@ -2115,13 +2169,64 @@ pC <- ggplot(f5c, aes(log2HR, log2FC)) +
   scale_colour_manual(values = f5_cols, name = NULL) +
   scale_x_continuous(limits = c(-xr, xr)) +
   guides(colour = guide_legend(override.aes = list(size = 3, alpha = 1))) +
-  labs(title = "C", subtitle = "HIF2A genes with a survival association",
+  labs(title = "B", subtitle = "HIF2A genes with a survival association",
        x = "Survival risk (log2 hazard ratio)", y = "Hypoxic response (log2 FC Hx/Nx, Kelly WT)") +
   theme_minimal(base_size = 11) +
   theme(panel.grid.minor = element_blank(), legend.position = "top")
 
-(pA / pB + plot_layout(heights = c(1, 1.5)) | pC) +
-  plot_layout(widths = c(1, 1.25)) +
+# C: one example gene per HIF2A quadrant, the highest candidate score:
+# expression in all lines (top) and survival in the tumours (bottom)
+gene_desc <- read.delim(file.path(in_dir, "cache", "Homo_sapiens.gene_info.gz"), quote = "") %>%
+  dplyr::filter(grepl("Ensembl:ENSG", dbXrefs)) %>%
+  dplyr::transmute(Ensembl = sub(".*Ensembl:(ENSG[0-9]+).*", "\\1", dbXrefs), desc = description) %>%
+  dplyr::distinct(Ensembl, .keep_all = TRUE)
+f5_ex <- f5c %>% dplyr::filter(!is.na(label), Ensembl %in% rownames(cnt$mat), Ensembl %in% rownames(tu_l2)) %>%
+  dplyr::mutate(quad = paste0(ifelse(dir == "up", "induced", "repressed"), ", ", risk),
+                quad = factor(quad, c("induced, protective", "repressed, harmful",
+                                      "induced, harmful", "repressed, protective"))) %>%
+  dplyr::group_by(quad) %>% dplyr::slice_max(score, n = 1, with_ties = FALSE) %>% dplyr::ungroup() %>%
+  dplyr::arrange(quad) %>%
+  dplyr::left_join(gene_desc, by = "Ensembl")
+cnt <- load_counts(f5_ex$Ensembl)
+
+km_panel <- function(ens) {
+  d <- tu_meta %>% dplyr::mutate(expr = tu_l2[ens, sample]) %>%
+    dplyr::filter(!is.na(OS), !is.na(dead), !is.na(expr)) %>%
+    dplyr::mutate(grp = factor(ifelse(expr > stats::median(expr), "high", "low"), c("high", "low")),
+                  yrs = OS / 365.25)
+  fit <- survival::survfit(survival::Surv(yrs, dead) ~ grp, data = d)
+  st  <- dplyr::bind_rows(tibble(grp = c("high", "low"), t = 0, s = 1),
+                          tibble(grp = rep(sub("grp=", "", names(fit$strata)), fit$strata),
+                                 t = fit$time, s = fit$surv))
+  p <- 1 - stats::pchisq(survival::survdiff(survival::Surv(yrs, dead) ~ grp, data = d)$chisq, 1)
+  ggplot(st, aes(t, s, colour = grp)) +
+    geom_step(linewidth = 0.6) +
+    annotate("text", x = Inf, y = 0.04, hjust = 1.05, vjust = 0, size = 2.7,
+             label = sprintf("log-rank p = %.1e", p)) +
+    scale_colour_manual(values = c(high = "grey10", low = "grey65"), name = "expression in tumour") +
+    scale_y_continuous(limits = c(0, 1), labels = scales::percent) +
+    labs(x = "years", y = "overall survival") +
+    theme_classic(base_size = 9) +
+    theme(legend.position = "bottom", plot.margin = margin(2, 4, 2, 4))
+}
+cards <- lapply(seq_len(nrow(f5_ex)), function(i) {
+  x <- f5_ex[i, ]
+  count_panel(x$Ensembl, x$label,
+              paste0(stringr::str_wrap(dplyr::coalesce(x$desc, ""), 34), "\n",
+                     x$quad, " - ", x$effect, ", HR ", sprintf("%.2f", x$HR)),
+              x_axis = TRUE) +
+    theme(plot.title = element_text(colour = f5_cols[[as.character(x$effect)]])) +
+    km_panel(x$Ensembl) + plot_layout(ncol = 1, heights = c(1, 0.85))
+})
+pC_head <- ggplot() + theme_void() +
+  labs(title = "C", subtitle = paste0("Example genes, one per quadrant of B (highest candidate score): ",
+                                      "expression in the lines (top), survival in the 478 tumours, ",
+                                      "split at the median (bottom)")) +
+  theme(plot.title = element_text(face = "bold"), plot.subtitle = element_text(size = 10.5))
+
+(((pA | pC) + plot_layout(widths = c(1, 1.4))) /
+   pC_head / wrap_plots(cards, nrow = 1)) +
+  plot_layout(heights = c(1, 0.02, 1.15)) +
   plot_annotation(title = "If a drug stabilised HIF1A or HIF2A, which way would the prognostic genes move?",
                   subtitle = paste0("Beneficial = a protective gene induced or a harmful gene repressed. ",
                                     "Hazard ratio from the high-risk microarray cohort; association, not causation."),
@@ -2173,6 +2278,399 @@ pC <- ggplot(f5c, aes(log2HR, log2FC)) +
 | HIF2A | up | harmful | adverse | VGF | 3.4 | 1.54 | 4255 | 98 | 0.71 |
 | HIF2A | up | harmful | adverse | H1-2 | 3.0 | 2.04 | 3694 | 282 | 0.71 |
 | HIF2A | up | harmful | adverse | CCP110 | 2.4 | 4.24 | 8671 | 131 | 0.68 |
+
+# Primary tumours: how hypoxic?
+
+Do the primary tumours carry the hypoxia signature of the cell lines -
+and are they, overall, closer to hypoxic or to normoxic Kelly? Two
+questions with two very different footings:
+
+1.  **Relative** (Figure 6): which tumours are more hypoxic than others,
+    and does it matter for survival? This only needs the tumours
+    themselves and is well founded.
+2.  **Absolute** (Figure 7): where do the tumours sit between normoxic
+    and hypoxic Kelly? This compares a microarray of tissue with RNA-seq
+    of a cell line in culture and is an approximation at best.
+
+Tumour data: the 478 primary neuroblastomas of the HR cohort (Agilent
+array; best probe per gene, log2 with a floor at 16, as in the Dive),
+with MYCN status and overall survival (death of disease) from the
+clinical table.
+
+<details>
+
+<summary>
+
+Code
+</summary>
+
+``` r
+tu_z <- t(scale(t(tu_l2)))                        # per gene across tumours
+tu_z <- tu_z[rowSums(is.na(tu_z)) == 0, ]
+
+# Gene sets. Hallmark sets lose every gene of the four full lists, so they are
+# independent of our selection.
+ens_of <- function(sym) unique(master$Ensembl[master$symbol %in% sym])
+on_lists <- unique(lists_full$Ensembl)
+tu_sets <- list(
+  `HIF1A induced`    = genes$Ensembl[genes$dir == "up" & genes$hif == "HIF1A"],
+  `HIF2A induced`    = genes$Ensembl[genes$dir == "up" & genes$hif == "HIF2A"],
+  `repressed`        = genes$Ensembl[genes$dir == "down"],
+  `Hallmark hypoxia` = setdiff(ens_of(hall_t2g$gene[hall_t2g$term == "HYPOXIA"]), on_lists),
+  `proliferation`    = setdiff(ens_of(hall_t2g$gene[hall_t2g$term %in% c("E2F_TARGETS", "G2M_CHECKPOINT")]),
+                               on_lists))
+tu_sets <- lapply(tu_sets, intersect, rownames(tu_z))
+tu_score <- sapply(tu_sets, function(g) colMeans(tu_z[g, , drop = FALSE]))
+tu_score <- cbind(tu_score, `MYCN expression` = tu_z["ENSG00000134323", ])
+
+tab(tibble(set = names(tu_sets), genes = lengths(tu_sets),
+           definition = c(
+             "on the HIF1A up list only (CUT&RUN-filtered); genes on both up lists are left out",
+             "on the HIF2A up list only (CUT&RUN-filtered); genes on both up lists are left out",
+             "on any of the two down lists (HIF1A, HIF2A or both; CUT&RUN-filtered)",
+             "MSigDB HALLMARK_HYPOXIA without any gene of the four full lists",
+             "MSigDB HALLMARK_E2F_TARGETS + G2M_CHECKPOINT without any gene of the four full lists")),
+    paste0("Gene sets scored in ", ncol(tu_z), " tumours (genes measured on the array)"))
+```
+
+</details>
+
+**Gene sets scored in 478 tumours (genes measured on the array)**
+
+| set | genes | definition |
+|:---|---:|:---|
+| HIF1A induced | 104 | on the HIF1A up list only (CUT&RUN-filtered); genes on both up lists are left out |
+| HIF2A induced | 401 | on the HIF2A up list only (CUT&RUN-filtered); genes on both up lists are left out |
+| repressed | 125 | on any of the two down lists (HIF1A, HIF2A or both; CUT&RUN-filtered) |
+| Hallmark hypoxia | 153 | MSigDB HALLMARK_HYPOXIA without any gene of the four full lists |
+| proliferation | 310 | MSigDB HALLMARK_E2F_TARGETS + G2M_CHECKPOINT without any gene of the four full lists |
+
+## Relative: hypoxia programmes across the tumours
+
+**How the scores are made.** Only tumour data enter here; the cell lines
+only define the gene sets. For every gene, its log2 intensity is turned
+into a z-score across the 478 tumours (how many standard deviations a
+tumour lies above or below that gene’s cohort mean). The **score** of a
+tumour for a set is the mean of these z-scores over the set’s genes:
+positive = the set is higher than in the average tumour. It is not a
+correlation and not a fit. Panel A then correlates these scores between
+sets across the 478 tumours (Pearson), panel B compares them between
+MYCN-amplified and non-amplified tumours (clinical table; MYCN gain
+counts as not amplified; Wilcoxon test), and panel C puts each score
+into a Cox model of overall survival (death of disease = event, all
+other patients censored at last follow-up), per standard deviation of
+the score, alone and together with MYCN amplification.
+
+If the hypoxia programme is active to different degrees in different
+tumours, its genes should rise and fall together across the cohort. They
+do (table below: the mean pairwise correlation is about ten times that
+of random gene sets of the same size). The **induced genes** carry a
+real hypoxia signal in the tumours: their score follows the independent
+Hallmark hypoxia set (r = 0.71 for HIF1A and HIF2A induced genes
+together). The **repressed genes** do not (r = -0.06): in the tumours
+they read out proliferation (r = 0.61 with the E2F / G2M set) - they are
+the MYC / E2F block of Figures 4 and 5.
+
+**Coherence across tumours: mean pairwise correlation of the set’s
+genes**
+
+| set           | genes | mean r | random, mean | random, 95% |
+|:--------------|------:|-------:|-------------:|------------:|
+| HIF1A induced |   104 |  0.024 |        0.001 |       0.005 |
+| HIF2A induced |   401 |  0.028 |        0.002 |       0.003 |
+| repressed     |   125 |  0.035 |        0.002 |       0.005 |
+
+<details>
+
+<summary>
+
+Code
+</summary>
+
+``` r
+tu_d <- tibble(sample = rownames(tu_score)) %>% dplyr::bind_cols(tibble::as_tibble(tu_score)) %>%
+  dplyr::inner_join(tu_meta, by = "sample")
+
+# A: how the scores go together
+cm <- cor(tu_score)
+pA6 <- ggplot(tidyr::expand_grid(a = factor(colnames(cm), colnames(cm)),
+                                 b = factor(colnames(cm), rev(colnames(cm)))) %>%
+                dplyr::mutate(r = cm[cbind(as.character(a), as.character(b))]),
+              aes(a, b, fill = r)) +
+  geom_tile(colour = "white") +
+  geom_text(aes(label = sprintf("%.2f", r)), size = 3.3) +
+  scale_fill_gradient2(low = "#4682C4", mid = "white", high = "#C03A3E", limits = c(-1, 1), name = "r") +
+  labs(title = "A", subtitle = "Pearson correlation of the scores across 478 tumours", x = NULL, y = NULL) +
+  theme_minimal(base_size = 10) +
+  theme(axis.text.x = element_text(angle = 35, hjust = 1), panel.grid = element_blank(),
+        plot.title = element_text(face = "bold"))
+
+# B: by MYCN status
+tu_long <- tu_d %>% dplyr::filter(!is.na(MYCN)) %>%
+  tidyr::pivot_longer(names(tu_sets)[1:4], names_to = "set", values_to = "score") %>%
+  dplyr::mutate(set = factor(set, names(tu_sets)[1:4]))
+tu_p <- tu_long %>% dplyr::group_by(set) %>%
+  dplyr::summarise(p = wilcox.test(score ~ MYCN)$p.value, y = max(score)) %>%
+  dplyr::mutate(lab = dplyr::case_when(p < 1e-16 ~ "p < 1e-16", p < 0.001 ~ sprintf("p = %.0e", p),
+                                       TRUE ~ sprintf("p = %.2f", p)))
+pB6 <- ggplot(tu_long, aes(set, score, fill = MYCN)) +
+  geom_hline(yintercept = 0, colour = "grey60", linewidth = 0.3) +
+  geom_boxplot(outlier.size = 0.4, width = 0.7, linewidth = 0.3) +
+  geom_text(data = tu_p, aes(set, y + 0.12, label = lab), inherit.aes = FALSE, size = 3) +
+  scale_fill_manual(values = c(amplified = "#B57BB5", `not amplified` = "#5F7A8F"), name = NULL) +
+  labs(title = "B", subtitle = paste0("Score by MYCN status (amplified ", sum(tu_d$MYCN == "amplified", na.rm = TRUE),
+                                      ", not amplified ", sum(tu_d$MYCN == "not amplified", na.rm = TRUE),
+                                      "); Wilcoxon test"), x = NULL, y = "score (mean z)") +
+  theme_minimal(base_size = 10) +
+  theme(legend.position = "top", axis.text.x = element_text(angle = 20, hjust = 1),
+        plot.title = element_text(face = "bold"))
+
+# C: survival, hazard ratio per SD of the score, alone and with MYCN status
+cox_row <- function(v, adj) {
+  dd <- tu_d %>% dplyr::transmute(OS, dead, x = as.numeric(scale(.data[[v]])), amp = MYCN == "amplified")
+  f  <- if (adj) survival::coxph(survival::Surv(OS, dead) ~ x + amp, data = dd) else
+                 survival::coxph(survival::Surv(OS, dead) ~ x, data = dd)
+  s <- summary(f)$conf.int[1, ]
+  tibble(set = v, model = ifelse(adj, "adjusted for MYCN amp", "score alone"),
+         HR = s[["exp(coef)"]], lo = s[["lower .95"]], hi = s[["upper .95"]],
+         p = summary(f)$coefficients[1, "Pr(>|z|)"])
+}
+tu_cox <- dplyr::bind_rows(lapply(colnames(tu_score)[1:5], function(v)
+  dplyr::bind_rows(cox_row(v, FALSE), cox_row(v, TRUE)))) %>%
+  dplyr::mutate(set = factor(set, rev(colnames(tu_score)[1:5])))
+pC6 <- ggplot(tu_cox, aes(HR, set, colour = model)) +
+  geom_vline(xintercept = 1, colour = "grey50", linetype = "dashed") +
+  geom_pointrange(aes(xmin = lo, xmax = hi), position = position_dodge(width = 0.5), size = 0.35) +
+  scale_x_log10() +
+  scale_colour_manual(values = c(`score alone` = "grey20", `adjusted for MYCN amp` = "#E69F00"), name = NULL) +
+  labs(title = "C", subtitle = "Cox model, overall survival:\nhazard ratio per SD of the score (95% CI)",
+       x = "hazard ratio (log scale)", y = NULL) +
+  theme_minimal(base_size = 10) +
+  theme(legend.position = "top", plot.title = element_text(face = "bold"))
+
+pA6 + pB6 + pC6 + plot_layout(widths = c(1, 1.15, 1)) +
+  plot_annotation(title = "Hypoxia programmes across primary neuroblastomas",
+                  subtitle = paste0(nrow(tu_d), " tumours, ", sum(tu_d$dead, na.rm = TRUE),
+                                    " deaths of disease. Score of a tumour = mean z-score (across tumours) ",
+                                    "of the genes of a set"),
+                  caption = stringr::str_wrap(paste0("Sets: HIF1A / HIF2A induced = genes on the HIF1A / HIF2A up list only ",
+                                   "(CUT&RUN-filtered); repressed = genes on any down list; Hallmark hypoxia and ",
+                                   "proliferation (E2F + G2M) = MSigDB sets without any list gene. ",
+                                   "MYCN expression = z-score of MYCN itself."), 200),
+                  theme = fig_title_theme + theme(plot.caption = element_text(size = 9.5, colour = "grey30", hjust = 0)))
+```
+
+</details>
+
+**Figure 6. Hypoxia programmes across 478 primary neuroblastomas**
+
+![](Manuscript_Figures_files/figure-gfm/fig6-1.png)<!-- -->
+
+**Cox models: overall survival per SD of the score, alone and with MYCN
+amplification**
+
+| set              | model                 |   HR |   lo |   hi | p       |
+|:-----------------|:----------------------|-----:|-----:|-----:|:--------|
+| proliferation    | adjusted for MYCN amp | 2.00 | 1.54 | 2.59 | 2.2e-07 |
+| proliferation    | score alone           | 2.60 | 2.07 | 3.28 | 3.9e-16 |
+| Hallmark hypoxia | adjusted for MYCN amp | 1.06 | 0.87 | 1.29 | 5.5e-01 |
+| Hallmark hypoxia | score alone           | 1.03 | 0.83 | 1.27 | 7.8e-01 |
+| repressed        | adjusted for MYCN amp | 1.73 | 1.35 | 2.20 | 1.3e-05 |
+| repressed        | score alone           | 2.46 | 2.06 | 2.93 | 1.3e-23 |
+| HIF2A induced    | adjusted for MYCN amp | 0.82 | 0.66 | 1.01 | 6.7e-02 |
+| HIF2A induced    | score alone           | 0.51 | 0.42 | 0.63 | 4.3e-10 |
+| HIF1A induced    | adjusted for MYCN amp | 1.21 | 1.00 | 1.45 | 4.9e-02 |
+| HIF1A induced    | score alone           | 1.21 | 0.98 | 1.49 | 7.3e-02 |
+
+**Reading.** The hypoxia level as such - the generic Hallmark set - is
+not prognostic. What matters is *which* programme is up: tumours with a
+high **HIF2A** programme are less proliferative, rarely MYCN-amplified
+and do better, but most of that goes with MYCN status (adjusted HR in
+the table). The **HIF1A** programme is not lower in MYCN-amplified
+tumours and leans harmful, also with MYCN in the model. Caution: many
+HIF2A targets are also differentiation genes, so a high HIF2A score may
+mark a more differentiated tumour rather than more hypoxia.
+
+## Absolute: between normoxic and hypoxic Kelly?
+
+Microarray intensities and RNA-seq counts are on different scales, so
+the genes cannot be compared directly. What can be compared is a gene’s
+**rank within its sample**, against genes that sit at the same rank in
+normoxic Kelly:
+
+1.  In every sample (Kelly WT, SK-N-AS, SH-SY5Y in Nx and Hx; every
+    tumour), all genes measured on both platforms are ranked (0 =
+    lowest, 1 = highest). RNA-seq counts are divided by the length of
+    the canonical transcript first (from Ensembl), as the array has no
+    length bias.
+2.  Every gene of a set gets 10 **control genes**: unchanged in Kelly
+    (padj \>= 0.05), on none of the lists, at the closest rank in
+    normoxic Kelly.
+3.  Per sample: mean rank of the set minus mean rank of its controls. In
+    normoxic Kelly this is 0 by construction; in hypoxic Kelly it is the
+    hypoxia shift.
+4.  **Position** = this difference / the hypoxia shift of Kelly: **0 =
+    like normoxic Kelly, 1 = like hypoxic Kelly**.
+5.  The same is done for random sets of genes (with their own controls),
+    to see how far platform and tissue alone move a set (grey band,
+    95%).
+
+<details>
+
+<summary>
+
+Code
+</summary>
+
+``` r
+tu_tl_file <- file.path(in_dir, "cache", "ensembl_tx_length.rds")
+if (!file.exists(tu_tl_file)) {
+  mart <- biomaRt::useEnsembl("genes", dataset = "hsapiens_gene_ensembl")
+  saveRDS(biomaRt::getBM(attributes = c("ensembl_gene_id", "ensembl_transcript_id",
+                                        "transcript_length", "transcript_is_canonical"), mart = mart),
+          tu_tl_file)
+}
+tu_abs_sets <- list(
+  `all induced`            = genes$Ensembl[genes$dir == "up"],
+  `HIF1A induced`          = tu_sets[["HIF1A induced"]],
+  `HIF2A induced`          = tu_sets[["HIF2A induced"]],
+  `induced, shared`        = genes$Ensembl[genes$dir == "up" & genes$int_group == "shared"],
+  `induced, Kelly-specific` = genes$Ensembl[genes$dir == "up" & genes$int_group == "Kelly-specific"],
+  `all repressed`          = genes$Ensembl[genes$dir == "down"],
+  `Hallmark hypoxia`       = tu_sets[["Hallmark hypoxia"]])
+
+tu_pos_file <- file.path(in_dir, "cache", "tumour_position.rds")
+tu_pos <- if (file.exists(tu_pos_file)) readRDS(tu_pos_file) else NULL
+if (is.null(tu_pos) || !identical(tu_pos$sets, tu_abs_sets)) {
+  loadNamespace("DESeq2")
+  dk <- readRDS(file.path(gdrive, "dds_filtered_with_metadata.rds")); dk <- dk[, dk$genotype == "WT"]
+  e <- new.env(); load(file.path(gdrive, "SKNAS_SHSY5Y.dds"), envir = e); db <- e$dds
+  cl <- cbind(DESeq2::counts(dk), DESeq2::counts(db)[match(rownames(dk), rownames(db)), ])
+  cl_info <- tibble(sample = colnames(cl), line = c(rep("Kelly", ncol(dk)), as.character(db$Celltype)),
+                    cond = c(as.character(dk$condition), ifelse(db$Condition == "Hypoxia", "Hx", "Nx")))
+  tl <- readRDS(tu_tl_file) %>% dplyr::filter(transcript_is_canonical %in% 1) %>%
+    dplyr::distinct(ensembl_gene_id, .keep_all = TRUE)
+  len <- setNames(tl$transcript_length / 1000, tl$ensembl_gene_id)
+  kn <- cl_info$line == "Kelly" & cl_info$cond == "Nx"
+  univ <- Reduce(intersect, list(rownames(tu_l2), rownames(cl), names(len)))
+  univ <- univ[rowSums(is.na(cl[univ, ])) == 0 & rowMeans(cl[univ, kn]) > 0]
+  rk <- function(m) apply(m, 2, function(x) (rank(x) - 0.5) / length(x))
+  r_cl <- rk(cl[univ, ] / len[univ]); r_tu <- rk(tu_l2[univ, ])
+  ref  <- rowMeans(r_cl[, kn])
+  changed <- master$Ensembl[!is.na(master$Kelly.Hx.vs.Nx.padj) & master$Kelly.Hx.vs.Nx.padj < 0.05]
+  pool <- setdiff(univ, c(changed, on_lists))
+  ctrl <- function(g, from) lapply(g, function(x) from[order(abs(ref[from] - ref[x]))[1:10]])
+  delta <- function(g, ct, R) colMeans(R[g, , drop = FALSE]) -
+    colMeans(t(sapply(seq_along(g), function(i) colMeans(R[ct[[i]], , drop = FALSE]))))
+  set.seed(1)
+  res <- purrr::imap(tu_abs_sets, function(g, nm) {
+    g <- intersect(g, univ); ct <- ctrl(g, pool)
+    null <- replicate(30, { a <- sample(pool, length(g)); rest <- setdiff(pool, a)
+                            mean(delta(a, ctrl(a, rest), r_tu)) })
+    list(n = length(g), cl = delta(g, ct, r_cl), tu = delta(g, ct, r_tu), null = null)
+  })
+  tu_pos <- list(sets = tu_abs_sets, res = res, cl_info = cl_info, n_univ = length(univ))
+  saveRDS(tu_pos, tu_pos_file)
+}
+
+# Positions on the Kelly Nx (0) to Kelly Hx (1) scale
+pos_tab <- purrr::imap_dfr(tu_pos$res, function(x, nm) {
+  hx <- mean(x$cl[tu_pos$cl_info$line == "Kelly" & tu_pos$cl_info$cond == "Hx"])
+  dplyr::bind_rows(
+    tibble(set = nm, who = "tumour", pos = x$tu / hx),
+    tu_pos$cl_info %>% dplyr::mutate(set = nm, who = paste(line, cond), pos = x$cl / hx) %>%
+      dplyr::select(set, who, pos)) %>%
+    dplyr::mutate(n = x$n, null_lo = quantile(x$null / hx, .025), null_hi = quantile(x$null / hx, .975))
+}) %>% dplyr::mutate(set = factor(set, rev(names(tu_abs_sets))))
+
+tab(pos_tab %>% dplyr::filter(who == "tumour") %>% dplyr::group_by(set) %>%
+      dplyr::summarise(genes = n[1], median = round(median(pos), 2), `10%` = round(quantile(pos, .1), 2),
+                       `90%` = round(quantile(pos, .9), 2),
+                       `% beyond normoxic Kelly` = round(100 * mean(pos > 0)),
+                       `null band` = sprintf("%.2f to %.2f", null_lo[1], null_hi[1])) %>%
+      dplyr::arrange(dplyr::desc(set)),
+    paste0("Tumour position on the scale normoxic Kelly (0) to hypoxic Kelly (1); ",
+           tu_pos$n_univ, " genes on both platforms"))
+```
+
+</details>
+
+**Tumour position on the scale normoxic Kelly (0) to hypoxic Kelly (1);
+19558 genes on both platforms**
+
+| set | genes | median | 10% | 90% | % beyond normoxic Kelly | null band |
+|:---|---:|---:|---:|---:|---:|:---|
+| all induced | 511 | -0.39 | -0.49 | -0.30 | 0 | -0.08 to 0.16 |
+| HIF1A induced | 99 | -0.37 | -0.45 | -0.25 | 0 | -0.19 to 0.23 |
+| HIF2A induced | 396 | -0.40 | -0.52 | -0.29 | 0 | -0.13 to 0.18 |
+| induced, shared | 306 | -0.46 | -0.56 | -0.37 | 0 | -0.14 to 0.17 |
+| induced, Kelly-specific | 200 | -0.26 | -0.42 | -0.11 | 2 | -0.12 to 0.20 |
+| all repressed | 125 | 0.76 | 0.59 | 0.87 | 100 | -0.25 to 0.33 |
+| Hallmark hypoxia | 138 | -0.23 | -0.64 | 0.29 | 26 | -0.47 to 0.45 |
+
+<details>
+
+<summary>
+
+Code
+</summary>
+
+``` r
+# numeric y throughout, so the null bands can sit under the boxes
+pos_tab <- pos_tab %>% dplyr::mutate(y = as.integer(set))
+lines_pt <- pos_tab %>% dplyr::filter(who != "tumour", !grepl("^Kelly", who)) %>%
+  dplyr::group_by(set, y, who) %>% dplyr::summarise(pos = mean(pos), .groups = "drop")
+ggplot(pos_tab %>% dplyr::filter(who == "tumour"), aes(pos, y)) +
+  geom_rect(data = pos_tab %>% dplyr::distinct(y, null_lo, null_hi),
+            aes(xmin = null_lo, xmax = null_hi, ymin = y - 0.4, ymax = y + 0.4),
+            inherit.aes = FALSE, fill = "grey88") +
+  geom_vline(xintercept = c(0, 1), colour = c("#4682C4", "#C03A3E"), linewidth = 0.6) +
+  annotate("text", x = c(0, 1), y = length(tu_abs_sets) + 0.75, label = c("Kelly Nx", "Kelly Hx"),
+           colour = c("#4682C4", "#C03A3E"), fontface = "bold", size = 3.6) +
+  geom_boxplot(aes(group = y), orientation = "y", width = 0.5, outlier.size = 0.4, fill = "grey97",
+               linewidth = 0.35) +
+  geom_point(data = lines_pt, aes(pos, y, shape = who, colour = who), size = 2.6, stroke = 0.9) +
+  scale_y_continuous(breaks = seq_along(levels(pos_tab$set)), labels = levels(pos_tab$set)) +
+  scale_shape_manual(values = c(`SH-SY5Y Nx` = 1, `SH-SY5Y Hx` = 16, `SK-N-AS Nx` = 2, `SK-N-AS Hx` = 17), name = NULL) +
+  scale_colour_manual(values = c(`SH-SY5Y Nx` = "#8DA3B5", `SH-SY5Y Hx` = "#8DA3B5",
+                                 `SK-N-AS Nx` = "#3F5566", `SK-N-AS Hx` = "#3F5566"), name = NULL) +
+  coord_cartesian(clip = "off", ylim = c(0.5, length(tu_abs_sets) + 0.5)) +
+  labs(title = "Where do the tumours sit between normoxic and hypoxic Kelly?",
+       subtitle = "Boxes: 478 tumours; grey band: random gene sets (platform and tissue alone); symbols: baseline lines",
+       x = "position (0 = like normoxic Kelly, 1 = like hypoxic Kelly)", y = NULL) +
+  theme_minimal(base_size = 11) +
+  theme(legend.position = "bottom", panel.grid.minor = element_blank(),
+        plot.title = element_text(face = "bold", size = 14),
+        plot.subtitle = element_text(colour = "grey30", margin = margin(b = 14)))
+```
+
+</details>
+
+**Figure 7. Primary tumours between normoxic and hypoxic Kelly**
+
+![](Manuscript_Figures_files/figure-gfm/fig7-1.png)<!-- -->
+
+**Reading.** Two things are reliable, one is not:
+
+- **No tumour reaches the hypoxic state of Kelly.** For every set the
+  tumours stay well left of 1.
+- **The repressed genes cannot answer the question.** They sit far
+  towards “hypoxic” - but so do normoxic SK-N-AS and SH-SY5Y. These
+  genes are the proliferation block, low wherever cells divide less than
+  Kelly in culture; a tumour divides far less than a cell line.
+- **The induced genes put the tumours *below* normoxic Kelly.** Taken at
+  face value the tumours would be less hypoxic than a culture at 21%
+  O2 - which is implausible, tissue is never that well oxygenated. More
+  likely the induced genes are diluted by non-tumour cells in the
+  tissue, or depend on a cell state that the culture has and the tumour
+  lacks. With the generic Hallmark set the tumours stay inside the band
+  of random gene sets, i.e. they cannot be told apart from normoxic
+  Kelly at all.
+
+So the honest answer: in absolute terms the tumours do **not** show a
+strong hypoxia signature of the Kelly kind; whether they are “normoxic”
+cannot be said, because the comparison with a cell line is dominated by
+tissue and cell state. The relative picture (Figure 6) is the solid one.
 
 # TOP candidates
 
@@ -2521,7 +3019,7 @@ openxlsx::write.xlsx(
     dplyr::left_join(lists %>% dplyr::group_by(Ensembl) %>%
                        dplyr::summarise(lists = paste(list, collapse = ", ")), by = "Ensembl") %>%
     dplyr::mutate(in_heatmap_fig1 = Ensembl %in% int_set$Ensembl,
-                  named_fig1      = Ensembl %in% int_top50$Ensembl,
+                  named_fig1      = Ensembl %in% int_marks$Ensembl,
                   in_heatmap_variant = Ensembl %in% hm_set$Ensembl,
                   named_variant      = Ensembl %in% top50$Ensembl,
                   umap_cluster = ud$cluster[match(Ensembl, ud$Ensembl)]) %>%
